@@ -72,10 +72,29 @@ pub fn prepare<'a>(
         apply_patch(&checkout_dir, &suite.config_dir.join(patch))?;
     }
 
+    let variants = variants_for_project(&checkout_dir, work_dir, report_dir, suite, tools)?;
+    Ok(PreparedProject {
+        project,
+        edit_patch: suite.config_dir.join(&project.edit_patch),
+        checkout_dir,
+        // The edit deliberately rebuilds a test binary.
+        target_dir: work_dir.join("target"),
+        log_dir,
+        variants,
+    })
+}
+
+fn variants_for_project<'a>(
+    checkout_dir: &Path,
+    work_dir: &Path,
+    report_dir: &Path,
+    suite: &Suite,
+    tools: &'a Executables,
+) -> Result<Vec<Variant<'a>>> {
     let config_for = |name: &str, wrapper_executable: &Path| -> Result<PathBuf> {
         let file = format!("{name}.toml");
         let path = work_dir.join(&file);
-        write_wrapper_config(&checkout_dir, wrapper_executable, &path)?;
+        write_wrapper_config(checkout_dir, wrapper_executable, &path)?;
         fs::copy(path, report_dir.join(&file))?;
         Ok(Path::new("..").join(file))
     };
@@ -96,7 +115,7 @@ pub fn prepare<'a>(
         data_dir: Some(work_dir.join(name)),
         expect_reporting: build.wrapper_reporting,
     };
-    let variants = vec![
+    Ok(vec![
         reference("upstream", &tools.upstream_nextest, None),
         reference(
             "upstream + nop",
@@ -118,16 +137,7 @@ pub fn prepare<'a>(
             &tools.experimental_nextest,
             &suite.experimental,
         ),
-    ];
-    Ok(PreparedProject {
-        project,
-        edit_patch: suite.config_dir.join(&project.edit_patch),
-        checkout_dir,
-        // The edit deliberately rebuilds a test binary.
-        target_dir: work_dir.join("target"),
-        log_dir,
-        variants,
-    })
+    ])
 }
 
 fn checkout(source: &Source, dest: &Path) -> Result<()> {
