@@ -6,15 +6,21 @@ description = "Test caching solution for nextest"
 publish = false
 
 [dependencies]
-anyhow = "1"
-blake3 = "1.8"
-clap = { version = "4.6", features = ["derive", "env"] }
+anyhow.workspace = true
+blake3.workspace = true
+clap = { workspace = true, features = ["env"] }
 libc = "0.2"
 rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
 
 [workspace]
 members = ["benchmarks"]
 resolver = "3"
+
+[workspace.dependencies]
+anyhow = "1"
+blake3 = "1.8"
+clap = { version = "4.6", features = ["derive"] }
+tempfile = "3"
