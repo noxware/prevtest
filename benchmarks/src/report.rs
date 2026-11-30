@@ -1,0 +1,142 @@
+use crate::{
+    measure::{Runs, Sample},
+    setup::{Project, Suite, output},
+};
+use anyhow::Result;
+use serde::Serialize;
+use std::{fmt::Write, path::Path, process::Command};
+
+#[derive(Serialize)]
+pub struct Environment {
+    date: String,
+    system: String,
+    cpu: String,
+    rust: String,
+    runner: String,
+    branch: String,
+}
+
+impl Environment {
+    pub fn collect() -> Result<Self> {
+        let root = Path::new(crate::setup::BENCH);
+        let git = |args: &[&str]| output(Command::new("git").current_dir(root).args(args));
+        let cpu = if cfg!(target_os = "macos") {
+            output(Command::new("sysctl").args(["-n", "machdep.cpu.brand_string"]))?
+        } else {
+            std::fs::read_to_string("/proc/cpuinfo")?
+                .lines()
+                .find_map(|l| {
+                    l.strip_prefix("model name")
+                        .or_else(|| l.strip_prefix("Hardware"))
+                })
+                .unwrap_or(std::env::consts::ARCH)
+                .trim_start_matches([' ', '\t', ':'])
+                .to_string()
+        };
+        let mut runner = git(&["rev-parse", "HEAD"])?;
+        if !git(&["status", "--porcelain"])?.is_empty() {
+            runner.push_str(" (working tree modified)");
+        }
+        Ok(Self {
+            date: output(Command::new("date").args(["-u", "+%Y-%m-%d %H:%M:%S UTC"]))?,
+            system: output(Command::new("uname").arg("-srm"))?,
+            rust: output(Command::new("rustc").arg("-V"))?,
+            cpu,
+            runner,
+            branch: git(&["branch", "--show-current"])?,
+        })
+    }
+}
+
+fn median(sorted: &[f64]) -> f64 {
+    let mid = sorted.len() / 2;
+    (sorted[(sorted.len() - 1) / 2] + sorted[mid]) / 2.0
+}
+
+fn counts(samples: &[&Sample], f: impl Fn(&Sample) -> Option<u64>) -> String {
+    let mut counts = samples.iter().filter_map(|s| f(s)).collect::<Vec<_>>();
+    counts.sort_unstable();
+    match (counts.first(), counts.last()) {
+        (Some(lo), Some(hi)) if lo != hi => format!("{lo}-{hi}"),
+        (Some(n), _) => n.to_string(),
+        _ => "-".into(),
+    }
+}
+
+pub fn markdown(
+    env: &Environment,
+    suite: &Suite,
+    project: &Project,
+    runs: &Runs,
+    samples: &[Sample],
+) -> Result<String> {
+    let mut md = format!(
+        "# {} wrapper benchmarks\n\n{} | {} | {} | {}\n\nRunner: `{}` on `{}`. Tools built in release mode.\n\n| Build | Repository | Commit |\n| --- | --- | --- |\n",
+        project.name, env.date, env.cpu, env.system, env.rust, env.runner, env.branch
+    );
+    for (name, source) in [
+        ("upstream", &suite.upstream),
+        (
+            suite.experimental.label.as_str(),
+            &suite.experimental.source,
+        ),
+        ("prevtest", &suite.prevtest),
+        (project.name.as_str(), &project.source),
+    ] {
+        writeln!(md, "| {name} | {} | `{}` |", source.repo, source.rev)?;
+    }
+    writeln!(
+        md,
+        "\nEdit: `{}` (test binary `{}`).",
+        project.edit.file_name().unwrap().to_string_lossy(),
+        project.changed_binary
+    )?;
+    for patch in &project.patches {
+        writeln!(md, "Setup patch: `{}`.", patch.display())?;
+    }
+    let mut base = samples
+        .iter()
+        .filter(|s| s.variant == "upstream")
+        .map(|s| s.seconds)
+        .collect::<Vec<_>>();
+    base.sort_by(f64::total_cmp);
+    let baseline = median(&base);
+    for scenario in ["reference", "cold", "hot", "edited"] {
+        writeln!(
+            md,
+            "\n## {scenario}\n\n| Variant | Median (s) | Range (s) | Change vs upstream | Cached | Executed |\n| --- | ---: | ---: | ---: | ---: | ---: |"
+        )?;
+        for v in &runs.variants {
+            let group: Vec<_> = samples
+                .iter()
+                .filter(|s| s.scenario == scenario && s.variant == v.name)
+                .collect();
+            if group.is_empty() {
+                continue;
+            }
+            let mut times: Vec<_> = group.iter().map(|s| s.seconds).collect();
+            times.sort_by(f64::total_cmp);
+            let typical = median(&times);
+            writeln!(
+                md,
+                "| {} | {:.3} | {:.3}-{:.3} | {:+.1}% | {} | {} |",
+                v.name,
+                typical,
+                times[0],
+                times.last().unwrap(),
+                100.0 * (typical / baseline - 1.0),
+                counts(&group, |s| s.cached),
+                counts(&group, |s| s.executed)
+            )?;
+        }
+    }
+    writeln!(
+        md,
+        "\n## Commands\n\nFrom the project checkout, with the selected nextest build on `PATH`.\n\n```sh",
+    )?;
+    for v in &runs.variants {
+        writeln!(md, "# {}\n{}", v.name, runs.command_line(v)?)?;
+    }
+    writeln!(md, "```")?;
+    Ok(md)
+}

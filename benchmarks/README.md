@@ -1,0 +1,21 @@
+# Wrapper benchmarks
+
+From the workspace root:
+
+```sh
+cargo run --locked -p prevtest-bench
+```
+
+The runner builds the tools in release mode and runs ripgrep using Cargo's
+test profile. Each variant gets a warmup, followed by three timed samples per
+case. The edit and rebuild happen outside the timer, in a temporary checkout
+with its own target directory.
+
+[suite.toml](suite.toml) selects the repositories and revisions. A revision
+can be a full commit SHA or a branch. Each project entry specifies its
+nextest arguments, an edit patch, the test binary it changes, and any other
+executables to check. Patch paths are relative to the config file. Pass runner
+options after `--`, for example `cargo run -p prevtest-bench -- --config other.toml --rounds 5`.
+
+Reports, raw timings and nextest logs go under `benchmarks/target/reports/`
+by default. Use `--output DIR` to choose another destination.
