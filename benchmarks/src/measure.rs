@@ -1,5 +1,7 @@
-use crate::command;
-use crate::setup::{Project, apply, copy_dir, shell_word};
+use crate::{
+    command,
+    setup::{PreparedProject, Variant, apply_patch},
+};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -9,14 +11,6 @@ use std::{
     process::Command,
     time::Instant,
 };
-
-pub struct Variant<'a> {
-    pub name: &'static str,
-    pub nextest: &'a Path,
-    pub config: Option<PathBuf>,
-    pub cache: Option<PathBuf>,
-    pub reporting: bool,
-}
 
 #[derive(Serialize)]
 pub struct Sample {
@@ -28,20 +22,72 @@ pub struct Sample {
     pub executed: Option<u64>,
 }
 
-pub struct Runs<'a> {
-    pub project: &'a Project,
-    pub checkout: &'a Path,
-    pub target: PathBuf,
-    pub logs: &'a Path,
-    pub variants: Vec<Variant<'a>>,
-}
+impl PreparedProject<'_> {
+    pub fn measure(&self, rounds: usize) -> Result<Vec<Sample>> {
+        let before = self.binaries()?;
+        for v in &self.variants {
+            self.time(v, "warmup", 0)?;
+        }
 
-impl Runs<'_> {
-    fn command(&self, v: &Variant, action: &str) -> Result<Command> {
+        let mut samples = Vec::new();
+        for round in 0..rounds {
+            for i in 0..self.variants.len() {
+                let v = &self.variants[(i + round) % self.variants.len()];
+                if let Some(path) = &v.cache {
+                    fs::remove_dir_all(path)?;
+                    samples.push(self.time(v, "cold", round + 1)?);
+                    samples.push(self.time(v, "hot", round + 1)?);
+                } else {
+                    samples.push(self.time(v, "reference", round + 1)?);
+                }
+            }
+        }
+
+        let cached: Vec<_> = self
+            .variants
+            .iter()
+            .filter_map(|v| v.cache.as_ref().map(|p| (v, p)))
+            .collect();
+        if rounds > 1 {
+            for (_, path) in &cached {
+                copy_dir(path, &path.with_extension("snapshot"))?;
+            }
+        }
+        apply_patch(&self.checkout, &self.edit)?;
+        let mut after = self.binaries()?;
+        let mut unchanged = before;
+        let id = &self.project.changed_binary;
+        ensure!(
+            after.remove(id) != unchanged.remove(id),
+            "edit did not change {id}"
+        );
+        ensure!(
+            after == unchanged,
+            "edit changed additional binaries: {:?}",
+            after
+                .keys()
+                .chain(unchanged.keys())
+                .filter(|k| after.get(*k) != unchanged.get(*k))
+                .collect::<std::collections::BTreeSet<_>>()
+        );
+        for round in 0..rounds {
+            for i in 0..cached.len() {
+                let (v, path) = cached[(i + round) % cached.len()];
+                if round > 0 {
+                    fs::remove_dir_all(path)?;
+                    copy_dir(&path.with_extension("snapshot"), path)?;
+                }
+                samples.push(self.time(v, "edited", round + 1)?);
+            }
+        }
+        Ok(samples)
+    }
+
+    pub fn command(&self, v: &Variant, action: &str) -> Result<Command> {
         let paths = env::var_os("PATH").unwrap_or_default();
         let bin = v.nextest.parent().context("nextest binary directory")?;
         let mut cmd = Command::new("cargo");
-        cmd.current_dir(self.checkout)
+        cmd.current_dir(&self.checkout)
             .env("CARGO_TARGET_DIR", &self.target)
             .env(
                 "PATH",
@@ -68,13 +114,6 @@ impl Runs<'_> {
         Ok(cmd)
     }
 
-    pub fn command_line(&self, v: &Variant) -> Result<String> {
-        let cmd = self.command(v, "run")?;
-        let mut words = vec!["cargo".into()];
-        words.extend(cmd.get_args().map(shell_word));
-        Ok(words.join(" "))
-    }
-
     fn time(&self, v: &Variant, scenario: &'static str, round: usize) -> Result<Sample> {
         let mut cmd = self.command(v, "run")?;
         let path = self.logs.join(format!("{}-{scenario}-{round}.log", v.name));
@@ -93,28 +132,7 @@ impl Runs<'_> {
             path.display()
         );
         let (cached, executed) = if v.reporting {
-            let log = fs::read_to_string(&path)?;
-            let summary = log
-                .lines()
-                .rev()
-                .find(|l| l.trim_start().starts_with("Summary"))
-                .with_context(|| format!("missing summary in {}", path.display()))?;
-            let counts = summary
-                .split_once("wrapper: ")
-                .and_then(|(_, s)| s.split_once(')'))
-                .with_context(|| format!("missing wrapper counts in {summary}"))?
-                .0;
-            let (mut hits, mut runs) = (0, 0);
-            for item in counts.split(", ") {
-                let (n, category) = item
-                    .split_once(' ')
-                    .context("invalid wrapper category count")?;
-                match category {
-                    "cached" => hits = n.parse()?,
-                    "rerun" => runs = n.parse()?,
-                    _ => anyhow::bail!("unexpected wrapper result: {item} ({})", path.display()),
-                }
-            }
+            let (hits, runs) = wrapper_counts(&path)?;
             (Some(hits), Some(runs))
         } else {
             (None, None)
@@ -178,64 +196,44 @@ impl Runs<'_> {
             })
             .collect()
     }
+}
 
-    pub fn measure(&self, rounds: usize, edit: &Path) -> Result<Vec<Sample>> {
-        let before = self.binaries()?;
-        for v in &self.variants {
-            self.time(v, "warmup", 0)?;
+fn wrapper_counts(path: &Path) -> Result<(u64, u64)> {
+    let log = fs::read_to_string(path)?;
+    let summary = log
+        .lines()
+        .rev()
+        .find(|l| l.trim_start().starts_with("Summary"))
+        .with_context(|| format!("missing summary in {}", path.display()))?;
+    let counts = summary
+        .split_once("wrapper: ")
+        .and_then(|(_, s)| s.split_once(')'))
+        .with_context(|| format!("missing wrapper counts in {summary}"))?
+        .0;
+    let (mut hits, mut runs) = (0, 0);
+    for item in counts.split(", ") {
+        let (n, category) = item
+            .split_once(' ')
+            .context("invalid wrapper category count")?;
+        match category {
+            "cached" => hits = n.parse()?,
+            "rerun" => runs = n.parse()?,
+            _ => anyhow::bail!("unexpected wrapper result: {item} ({})", path.display()),
         }
-
-        let mut samples = Vec::new();
-        for round in 0..rounds {
-            for i in 0..self.variants.len() {
-                let v = &self.variants[(i + round) % self.variants.len()];
-                if let Some(path) = &v.cache {
-                    fs::remove_dir_all(path)?;
-                    samples.push(self.time(v, "cold", round + 1)?);
-                    samples.push(self.time(v, "hot", round + 1)?);
-                } else {
-                    samples.push(self.time(v, "reference", round + 1)?);
-                }
-            }
-        }
-
-        let cached: Vec<_> = self
-            .variants
-            .iter()
-            .filter_map(|v| v.cache.as_ref().map(|p| (v, p)))
-            .collect();
-        if rounds > 1 {
-            for (_, path) in &cached {
-                copy_dir(path, &path.with_extension("snapshot"))?;
-            }
-        }
-        apply(self.checkout, edit)?;
-        let mut after = self.binaries()?;
-        let mut unchanged = before;
-        let id = &self.project.changed_binary;
-        ensure!(
-            after.remove(id) != unchanged.remove(id),
-            "edit did not change {id}"
-        );
-        ensure!(
-            after == unchanged,
-            "edit changed additional binaries: {:?}",
-            after
-                .keys()
-                .chain(unchanged.keys())
-                .filter(|k| after.get(*k) != unchanged.get(*k))
-                .collect::<std::collections::BTreeSet<_>>()
-        );
-        for round in 0..rounds {
-            for i in 0..cached.len() {
-                let (v, path) = cached[(i + round) % cached.len()];
-                if round > 0 {
-                    fs::remove_dir_all(path)?;
-                    copy_dir(&path.with_extension("snapshot"), path)?;
-                }
-                samples.push(self.time(v, "edited", round + 1)?);
-            }
-        }
-        Ok(samples)
     }
+    Ok((hits, runs))
+}
+
+fn copy_dir(src: &Path, dest: &Path) -> Result<()> {
+    fs::create_dir(dest)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let to = dest.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &to)?;
+        } else {
+            fs::copy(entry.path(), to)?;
+        }
+    }
+    Ok(())
 }

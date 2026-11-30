@@ -1,11 +1,13 @@
-use crate::{
-    command,
-    measure::{Runs, Sample},
-    setup::{Project, Suite},
-};
+use crate::{command, measure::Sample, setup::PreparedProject, suite::Suite};
 use anyhow::Result;
 use serde::Serialize;
-use std::{fmt::Write, path::Path, process::Command};
+use std::{
+    ffi::OsStr,
+    fmt::Write,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[derive(Serialize)]
 pub struct Environment {
@@ -19,7 +21,7 @@ pub struct Environment {
 
 impl Environment {
     pub fn collect() -> Result<Self> {
-        let root = Path::new(crate::setup::BENCH);
+        let root = Path::new(crate::BENCH);
         let git = |args: &[&str]| command::output(Command::new("git").current_dir(root).args(args));
         let cpu = if cfg!(target_os = "macos") {
             command::output(Command::new("sysctl").args(["-n", "machdep.cpu.brand_string"]))?
@@ -64,15 +66,57 @@ fn counts(samples: &[&Sample], f: impl Fn(&Sample) -> Option<u64>) -> String {
     }
 }
 
-pub fn markdown(
+pub fn create_dir(output: &Path) -> Result<PathBuf> {
+    fs::create_dir_all(output)?;
+    let stamp = command::output(Command::new("date").args(["-u", "+%Y%m%dT%H%M%SZ"]))?;
+    let out = tempfile::Builder::new()
+        .prefix(&format!("{stamp}-"))
+        .tempdir_in(output.canonicalize()?)?
+        .keep();
+    eprintln!("Benchmark results: {}", out.display());
+    Ok(out)
+}
+
+pub fn write(
+    results: &Path,
     env: &Environment,
     suite: &Suite,
-    project: &Project,
-    runs: &Runs,
+    runs: &PreparedProject,
+    samples: &[Sample],
+) -> Result<()> {
+    let project = runs.project;
+    for (i, patch) in project.patches.iter().chain([&project.edit]).enumerate() {
+        fs::copy(suite.dir.join(patch), results.join(format!("{i}.patch")))?;
+    }
+    fs::write(
+        results.join("samples.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "environment":env, "suite":suite, "samples":samples
+        }))?,
+    )?;
+    let report = results.join("report.md");
+    fs::write(&report, markdown(env, suite, runs, samples)?)?;
+    eprintln!("{}", report.display());
+    Ok(())
+}
+
+fn markdown(
+    env: &Environment,
+    suite: &Suite,
+    runs: &PreparedProject,
     samples: &[Sample],
 ) -> Result<String> {
+    let project = runs.project;
     let mut md = format!(
-        "# {} wrapper benchmarks\n\n{} | {} | {} | {}\n\nRunner: `{}` on `{}`. Tools built in release mode.\n\n| Build | Repository | Commit |\n| --- | --- | --- |\n",
+        "# {} wrapper benchmarks
+
+{} | {} | {} | {}
+
+Runner: `{}` on `{}`. Tools built in release mode.
+
+| Build | Repository | Commit |
+| --- | --- | --- |
+",
         project.name, env.date, env.cpu, env.system, env.rust, env.runner, env.branch
     );
     for (name, source) in [
@@ -112,7 +156,11 @@ pub fn markdown(
     for scenario in ["reference", "cold", "hot", "edited"] {
         writeln!(
             md,
-            "\n## {scenario}\n\n| Variant | Median (s) | Range (s) | Change vs upstream | Cached | Executed |\n| --- | ---: | ---: | ---: | ---: | ---: |"
+            "
+## {scenario}
+
+| Variant | Median (s) | Range (s) | Change vs upstream | Cached | Executed |
+| --- | ---: | ---: | ---: | ---: | ---: |"
         )?;
         for v in &runs.variants {
             let group: Vec<_> = samples
@@ -143,8 +191,26 @@ pub fn markdown(
         "\n## Commands\n\nFrom the project checkout, with the selected nextest build on `PATH`.\n\n```sh",
     )?;
     for v in &runs.variants {
-        writeln!(md, "# {}\n{}", v.name, runs.command_line(v)?)?;
+        let cmd = runs.command(v, "run")?;
+        let line = std::iter::once(cmd.get_program())
+            .chain(cmd.get_args())
+            .map(quote_shell_arg)
+            .collect::<Vec<_>>()
+            .join(" ");
+        writeln!(md, "# {}\n{line}", v.name)?;
     }
     writeln!(md, "```")?;
     Ok(md)
+}
+
+fn quote_shell_arg(word: &OsStr) -> String {
+    let s = word.to_string_lossy();
+    if !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.,/:@=+-".contains(&b))
+    {
+        s.into_owned()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
 }

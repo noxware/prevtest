@@ -1,109 +1,150 @@
-use crate::command;
+use crate::{
+    BENCH, command,
+    suite::{NextestBuild, Project, Source, Suite},
+};
 use anyhow::{Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{
-    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     process::Command,
 };
 
-pub const BENCH: &str = env!("CARGO_MANIFEST_DIR");
-
-#[derive(Deserialize, Serialize)]
-pub struct Source {
-    pub repo: String,
-    pub rev: String,
+pub struct Tools {
+    upstream: PathBuf,
+    experimental: PathBuf,
+    prevtest: PathBuf,
+    nop: PathBuf,
 }
 
-#[derive(Deserialize, Serialize)]
-pub struct NextestBuild {
-    #[serde(flatten)]
-    pub source: Source,
-    pub label: Option<String>,
-    #[serde(default)]
-    pub wrapper_reporting: bool,
+impl Tools {
+    pub fn build(suite: &Suite) -> Result<Self> {
+        let dir = tools_dir()?;
+        Ok(Self {
+            upstream: install(&suite.upstream.source, "cargo-nextest", &dir)?,
+            experimental: install(&suite.experimental.source, "cargo-nextest", &dir)?,
+            prevtest: install(&suite.prevtest.source, "prevtest", &dir)?,
+            nop: build_nop()?,
+        })
+    }
 }
 
-#[derive(Deserialize, Serialize)]
-pub struct PrevtestBuild {
-    #[serde(flatten)]
-    pub source: Source,
+pub struct Variant<'a> {
+    pub name: &'static str,
+    pub nextest: &'a Path,
+    pub config: Option<PathBuf>,
+    pub cache: Option<PathBuf>,
+    pub reporting: bool,
 }
 
-#[derive(Deserialize, Serialize)]
-pub struct Project {
-    pub name: String,
-    #[serde(flatten)]
-    pub source: Source,
-    pub args: Vec<String>,
+pub struct PreparedProject<'a> {
+    pub project: &'a Project,
+    pub checkout: PathBuf,
+    pub target: PathBuf,
     pub edit: PathBuf,
-    pub changed_binary: String,
-    #[serde(default)]
-    pub unchanged_programs: Vec<PathBuf>,
-    #[serde(default)]
-    pub patches: Vec<PathBuf>,
+    pub logs: PathBuf,
+    pub variants: Vec<Variant<'a>>,
 }
 
-#[derive(Deserialize, Serialize)]
-pub struct Suite {
-    pub upstream: NextestBuild,
-    pub experimental: NextestBuild,
-    pub prevtest: PrevtestBuild,
-    pub projects: Vec<Project>,
+pub fn prepare<'a>(
+    project: &'a Project,
+    suite: &Suite,
+    tools: &'a Tools,
+    work: &Path,
+    results: &Path,
+) -> Result<PreparedProject<'a>> {
+    fs::create_dir(results)?;
+    let logs = results.join("logs");
+    fs::create_dir(&logs)?;
+    let checkout_dir = work.join("checkout");
+    checkout(&project.source, &checkout_dir)?;
+    for patch in &project.patches {
+        apply_patch(&checkout_dir, &suite.dir.join(patch))?;
+    }
+
+    let config_for = |name: &str, wrapper: &Path| -> Result<PathBuf> {
+        let file = format!("{name}.toml");
+        let path = work.join(&file);
+        wrapper_config(&checkout_dir, wrapper, &path)?;
+        fs::copy(path, results.join(&file))?;
+        Ok(Path::new("..").join(file))
+    };
+    let nop_config = config_for("nop", &tools.nop)?;
+    let prevtest_config = config_for("prevtest", &tools.prevtest)?;
+
+    let reference = |name, nextest, config| Variant {
+        name,
+        nextest,
+        config,
+        cache: None,
+        reporting: false,
+    };
+    let cached = |name, nextest, build: &NextestBuild| Variant {
+        name,
+        nextest,
+        config: Some(prevtest_config.clone()),
+        cache: Some(work.join(name)),
+        reporting: build.wrapper_reporting,
+    };
+    let variants = vec![
+        reference("upstream", &tools.upstream, None),
+        reference("upstream + nop", &tools.upstream, Some(nop_config.clone())),
+        reference("experimental + nop", &tools.experimental, Some(nop_config)),
+        cached("upstream + prevtest", &tools.upstream, &suite.upstream),
+        cached(
+            "experimental + prevtest",
+            &tools.experimental,
+            &suite.experimental,
+        ),
+    ];
+    Ok(PreparedProject {
+        project,
+        edit: suite.dir.join(&project.edit),
+        checkout: checkout_dir,
+        // The edit deliberately rebuilds a test binary.
+        target: work.join("target"),
+        logs,
+        variants,
+    })
 }
 
-impl Source {
-    pub fn resolve(&mut self) -> Result<()> {
-        if self.rev.len() == 40 && self.rev.bytes().all(|c| c.is_ascii_hexdigit()) {
-            return Ok(());
-        }
-        let branch = format!("refs/heads/{}", self.rev);
-        let refs = command::output(Command::new("git").args([
-            "ls-remote",
-            "--exit-code",
-            &self.repo,
-            &branch,
-        ]))?;
-        self.rev = refs
-            .split_once('\t')
-            .context("missing branch SHA")?
-            .0
-            .to_owned();
-        Ok(())
-    }
-
-    pub fn checkout(&self, dest: &Path) -> Result<()> {
-        command::run(Command::new("git").args(["init", "-q"]).arg(dest))?;
-        command::run(Command::new("git").current_dir(dest).args([
-            "fetch",
-            "-q",
-            "--depth=1",
-            &self.repo,
-            &self.rev,
-        ]))?;
-        command::run(
-            Command::new("git")
-                .current_dir(dest)
-                .args(["checkout", "-q", "--detach", &self.rev]),
-        )
-    }
-
-    pub fn install(&self, package: &str, tools: &Path) -> Result<PathBuf> {
-        let root = tools.join(&self.rev);
-        command::run(
-            Command::new("cargo")
-                .args([
-                    "install", "--locked", "--git", &self.repo, "--rev", &self.rev, "--root",
-                ])
-                .arg(&root)
-                .arg(package),
-        )?;
-        Ok(root.join("bin").join(package))
-    }
+fn checkout(source: &Source, dest: &Path) -> Result<()> {
+    command::run(Command::new("git").args(["init", "-q"]).arg(dest))?;
+    command::run(Command::new("git").current_dir(dest).args([
+        "fetch",
+        "-q",
+        "--depth=1",
+        &source.repo,
+        &source.rev,
+    ]))?;
+    command::run(Command::new("git").current_dir(dest).args([
+        "checkout",
+        "-q",
+        "--detach",
+        &source.rev,
+    ]))
 }
 
-pub fn tools_dir() -> Result<PathBuf> {
+fn install(source: &Source, package: &str, tools: &Path) -> Result<PathBuf> {
+    let root = tools.join(&source.rev);
+    command::run(
+        Command::new("cargo")
+            .args([
+                "install",
+                "--locked",
+                "--git",
+                &source.repo,
+                "--rev",
+                &source.rev,
+                "--root",
+            ])
+            .arg(&root)
+            .arg(package),
+    )?;
+    Ok(root.join("bin").join(package))
+}
+
+fn tools_dir() -> Result<PathBuf> {
     #[derive(Deserialize)]
     struct Metadata {
         target_directory: PathBuf,
@@ -124,7 +165,7 @@ pub fn tools_dir() -> Result<PathBuf> {
         .join(blake3::hash(compiler.as_bytes()).to_hex().as_str()))
 }
 
-pub fn build_nop() -> Result<PathBuf> {
+fn build_nop() -> Result<PathBuf> {
     let artifacts = command::output(Command::new("cargo").current_dir(BENCH).args([
         "build",
         "--release",
@@ -142,7 +183,7 @@ pub fn build_nop() -> Result<PathBuf> {
     anyhow::bail!("Cargo did not report the nop executable")
 }
 
-pub fn apply(project: &Path, patch: &Path) -> Result<()> {
+pub fn apply_patch(project: &Path, patch: &Path) -> Result<()> {
     command::run(
         Command::new("git")
             .current_dir(project)
@@ -151,21 +192,7 @@ pub fn apply(project: &Path, patch: &Path) -> Result<()> {
     )
 }
 
-pub fn copy_dir(src: &Path, dest: &Path) -> Result<()> {
-    fs::create_dir(dest)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let to = dest.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir(&entry.path(), &to)?;
-        } else {
-            fs::copy(entry.path(), to)?;
-        }
-    }
-    Ok(())
-}
-
-pub fn wrapper_config(project: &Path, wrapper: &Path, dest: &Path) -> Result<()> {
+fn wrapper_config(project: &Path, wrapper: &Path, dest: &Path) -> Result<()> {
     let path = project.join(".config/nextest.toml");
     let mut config = if path.try_exists()? {
         toml::from_str::<toml::Table>(&fs::read_to_string(path)?)?
@@ -182,22 +209,18 @@ pub fn wrapper_config(project: &Path, wrapper: &Path, dest: &Path) -> Result<()>
         features.push(feature);
     }
     let cmd = serde_json::to_string(&[wrapper])?;
+    let base = toml::to_string(&config)?;
     let text = format!(
-        "{}\n[scripts.wrapper.prevtest-benchmark]\ncommand = {cmd}\ntarget-runner = \"overrides-wrapper\"\n\n[[profile.default.scripts]]\nfilter = \"all()\"\nrun-wrapper = \"prevtest-benchmark\"\n",
-        toml::to_string(&config)?
+        r#"{base}
+[scripts.wrapper.prevtest-benchmark]
+command = {cmd}
+target-runner = "overrides-wrapper"
+
+[[profile.default.scripts]]
+filter = "all()"
+run-wrapper = "prevtest-benchmark"
+"#
     );
     fs::write(dest, text)?;
     Ok(())
-}
-
-pub fn shell_word(word: &OsStr) -> String {
-    let s = word.to_string_lossy();
-    if !s.is_empty()
-        && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.,/:@=+-".contains(&b))
-    {
-        s.into_owned()
-    } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
-    }
 }
