@@ -49,6 +49,7 @@ pub struct PreparedProject<'a> {
     pub project: &'a Project,
     pub checkout_dir: PathBuf,
     pub target_dir: PathBuf,
+    /// Absolute path to the patch used in the edited scenario.
     pub edit_patch: PathBuf,
     pub log_dir: PathBuf,
     pub variants: Vec<Variant<'a>>,

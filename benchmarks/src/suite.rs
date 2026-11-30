@@ -36,6 +36,7 @@ pub struct Project {
     #[serde(flatten)]
     pub source: Source,
     pub nextest_args: Vec<String>,
+    /// Path as written in the suite file. Relative paths start at its directory.
     pub edit_patch: PathBuf,
     pub changed_binary_id: String,
     #[serde(default)]
