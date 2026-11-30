@@ -1,3 +1,5 @@
+//! The tools and projects selected for a benchmark run.
+
 use crate::command;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -53,6 +55,7 @@ pub struct Suite {
 }
 
 impl Suite {
+    /// Reads the suite TOML and resolves branch names to the commits this run will use.
     pub fn load(path: &Path) -> Result<Self> {
         let path = path.canonicalize()?;
         let mut suite: Suite = toml::from_str(&fs::read_to_string(&path)?)?;

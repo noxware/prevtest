@@ -1,3 +1,5 @@
+//! Prepares the tools and project checkouts used for measurement.
+
 use crate::{
     BENCHMARK_DIR, command,
     suite::{NextestBuild, Project, Source, Suite},
@@ -18,6 +20,7 @@ pub struct Executables {
 }
 
 impl Executables {
+    /// Builds the benchmark tools once for all projects in the suite.
     pub fn build(suite: &Suite) -> Result<Self> {
         let install_dir = tools_dir()?;
         Ok(Self {
@@ -33,6 +36,7 @@ impl Executables {
     }
 }
 
+/// A nextest build and optional wrapper used to run the same tests.
 pub struct Variant<'a> {
     pub name: &'static str,
     pub nextest_executable: &'a Path,
@@ -50,6 +54,7 @@ pub struct PreparedProject<'a> {
     pub variants: Vec<Variant<'a>>,
 }
 
+/// Sets up a temporary checkout and configures the variants to run against it.
 pub fn prepare<'a>(
     project: &'a Project,
     suite: &Suite,
@@ -199,6 +204,7 @@ fn build_nop() -> Result<PathBuf> {
     anyhow::bail!("Cargo did not report the nop executable")
 }
 
+/// Applies a patch to the checkout's working tree.
 pub fn apply_patch(checkout_dir: &Path, patch_file: &Path) -> Result<()> {
     command::run(
         Command::new("git")

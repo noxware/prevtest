@@ -1,3 +1,5 @@
+//! Benchmark results and the context needed to compare them.
+
 use crate::{
     command,
     measure::{Sample, Scenario},
@@ -25,6 +27,7 @@ pub struct Environment {
 }
 
 impl Environment {
+    /// Records which machine, compiler and runner revision produced the measurements.
     pub fn collect() -> Result<Self> {
         let root = Path::new(crate::BENCHMARK_DIR);
         let git = |args: &[&str]| command::output(Command::new("git").current_dir(root).args(args));
@@ -74,6 +77,7 @@ fn count_range(samples: &[&Sample], count: impl Fn(&Sample) -> Option<u64>) -> S
     }
 }
 
+/// Creates a dated directory for all project reports from this run.
 pub fn create_run_dir(output: &Path) -> Result<PathBuf> {
     fs::create_dir_all(output)?;
     let stamp = command::output(Command::new("date").args(["-u", "+%Y%m%dT%H%M%SZ"]))?;
@@ -85,6 +89,7 @@ pub fn create_run_dir(output: &Path) -> Result<PathBuf> {
     Ok(out)
 }
 
+/// Saves one project's raw samples and summarizes them against the upstream baseline.
 pub fn write(
     report_dir: &Path,
     env: &Environment,

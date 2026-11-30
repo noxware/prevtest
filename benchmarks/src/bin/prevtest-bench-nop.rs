@@ -1,3 +1,5 @@
+//! A pass-through wrapper for measuring the cost of wrapping a test.
+
 use std::{env, os::unix::process::ExitStatusExt, process};
 
 fn main() -> std::io::Result<()> {

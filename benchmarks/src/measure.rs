@@ -1,3 +1,5 @@
+//! Measures the elapsed time of complete nextest runs.
+
 use crate::{
     command,
     setup::{PreparedProject, Variant, apply_patch},
@@ -45,6 +47,7 @@ pub struct Sample {
 }
 
 impl PreparedProject<'_> {
+    /// Warms up the variants, then collects samples for each benchmark scenario.
     pub fn measure(&self, rounds: usize) -> Result<Vec<Sample>> {
         let mut original_hashes = self.binary_hashes()?;
         for variant in &self.variants {
@@ -104,6 +107,7 @@ impl PreparedProject<'_> {
         Ok(samples)
     }
 
+    /// Constructs a Cargo command that uses the variant's nextest build and configuration.
     pub fn nextest_command(&self, variant: &Variant, subcommand: &str) -> Result<Command> {
         let inherited_path = env::var_os("PATH").unwrap_or_default();
         let nextest_bin_dir = variant
