@@ -33,8 +33,8 @@ impl PreparedProject<'_> {
         for round in 0..rounds {
             for i in 0..self.variants.len() {
                 let v = &self.variants[(i + round) % self.variants.len()];
-                if let Some(path) = &v.cache {
-                    fs::remove_dir_all(path)?;
+                if let Some(data_dir) = &v.data_dir {
+                    fs::remove_dir_all(data_dir)?;
                     samples.push(self.time(v, "cold", round + 1)?);
                     samples.push(self.time(v, "hot", round + 1)?);
                 } else {
@@ -46,7 +46,7 @@ impl PreparedProject<'_> {
         let cached: Vec<_> = self
             .variants
             .iter()
-            .filter_map(|v| v.cache.as_ref().map(|p| (v, p)))
+            .filter_map(|v| v.data_dir.as_ref().map(|dir| (v, dir)))
             .collect();
         if rounds > 1 {
             for (_, path) in &cached {
@@ -85,7 +85,10 @@ impl PreparedProject<'_> {
 
     pub fn command(&self, v: &Variant, action: &str) -> Result<Command> {
         let paths = env::var_os("PATH").unwrap_or_default();
-        let bin = v.nextest.parent().context("nextest binary directory")?;
+        let bin = v
+            .nextest_executable
+            .parent()
+            .context("nextest binary directory")?;
         let mut cmd = Command::new("cargo");
         cmd.current_dir(&self.checkout)
             .env("CARGO_TARGET_DIR", &self.target)
@@ -104,12 +107,12 @@ impl PreparedProject<'_> {
                 "default",
             ])
             .args(&self.project.args);
-        if let Some(path) = &v.config {
+        if let Some(path) = &v.nextest_config_file {
             cmd.arg("--config-file").arg(path);
         }
-        if let Some(cache) = &v.cache {
-            cmd.env("PREVTEST_CACHE_DIR", cache.join("results"))
-                .env("PREVTEST_STATE_DIR", cache.join("state"));
+        if let Some(data_dir) = &v.data_dir {
+            cmd.env("PREVTEST_CACHE_DIR", data_dir.join("results"))
+                .env("PREVTEST_STATE_DIR", data_dir.join("state"));
         }
         Ok(cmd)
     }
@@ -131,7 +134,7 @@ impl PreparedProject<'_> {
             "nextest failed ({status}), see {}",
             path.display()
         );
-        let (cached, executed) = if v.reporting {
+        let (cached, executed) = if v.expect_reporting {
             let (hits, runs) = wrapper_counts(&path)?;
             (Some(hits), Some(runs))
         } else {

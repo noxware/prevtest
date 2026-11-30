@@ -31,10 +31,10 @@ impl Tools {
 
 pub struct Variant<'a> {
     pub name: &'static str,
-    pub nextest: &'a Path,
-    pub config: Option<PathBuf>,
-    pub cache: Option<PathBuf>,
-    pub reporting: bool,
+    pub nextest_executable: &'a Path,
+    pub nextest_config_file: Option<PathBuf>,
+    pub data_dir: Option<PathBuf>,
+    pub expect_reporting: bool,
 }
 
 pub struct PreparedProject<'a> {
@@ -72,19 +72,19 @@ pub fn prepare<'a>(
     let nop_config = config_for("nop", &tools.nop)?;
     let prevtest_config = config_for("prevtest", &tools.prevtest)?;
 
-    let reference = |name, nextest, config| Variant {
+    let reference = |name, nextest_executable, nextest_config_file| Variant {
         name,
-        nextest,
-        config,
-        cache: None,
-        reporting: false,
+        nextest_executable,
+        nextest_config_file,
+        data_dir: None,
+        expect_reporting: false,
     };
-    let cached = |name, nextest, build: &NextestBuild| Variant {
+    let cached = |name, nextest_executable, build: &NextestBuild| Variant {
         name,
-        nextest,
-        config: Some(prevtest_config.clone()),
-        cache: Some(work.join(name)),
-        reporting: build.wrapper_reporting,
+        nextest_executable,
+        nextest_config_file: Some(prevtest_config.clone()),
+        data_dir: Some(work.join(name)),
+        expect_reporting: build.wrapper_reporting,
     };
     let variants = vec![
         reference("upstream", &tools.upstream, None),
