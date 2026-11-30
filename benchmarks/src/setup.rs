@@ -1,5 +1,5 @@
 use crate::{
-    BENCH, command,
+    BENCHMARK_DIR, command,
     suite::{NextestBuild, Project, Source, Suite},
 };
 use anyhow::{Context, Result};
@@ -10,20 +10,24 @@ use std::{
     process::Command,
 };
 
-pub struct Tools {
-    upstream: PathBuf,
-    experimental: PathBuf,
+pub struct Executables {
+    upstream_nextest: PathBuf,
+    experimental_nextest: PathBuf,
     prevtest: PathBuf,
     nop: PathBuf,
 }
 
-impl Tools {
+impl Executables {
     pub fn build(suite: &Suite) -> Result<Self> {
-        let dir = tools_dir()?;
+        let install_dir = tools_dir()?;
         Ok(Self {
-            upstream: install(&suite.upstream.source, "cargo-nextest", &dir)?,
-            experimental: install(&suite.experimental.source, "cargo-nextest", &dir)?,
-            prevtest: install(&suite.prevtest.source, "prevtest", &dir)?,
+            upstream_nextest: install(&suite.upstream.source, "cargo-nextest", &install_dir)?,
+            experimental_nextest: install(
+                &suite.experimental.source,
+                "cargo-nextest",
+                &install_dir,
+            )?,
+            prevtest: install(&suite.prevtest.source, "prevtest", &install_dir)?,
             nop: build_nop()?,
         })
     }
@@ -39,34 +43,34 @@ pub struct Variant<'a> {
 
 pub struct PreparedProject<'a> {
     pub project: &'a Project,
-    pub checkout: PathBuf,
-    pub target: PathBuf,
-    pub edit: PathBuf,
-    pub logs: PathBuf,
+    pub checkout_dir: PathBuf,
+    pub target_dir: PathBuf,
+    pub edit_patch: PathBuf,
+    pub log_dir: PathBuf,
     pub variants: Vec<Variant<'a>>,
 }
 
 pub fn prepare<'a>(
     project: &'a Project,
     suite: &Suite,
-    tools: &'a Tools,
-    work: &Path,
-    results: &Path,
+    tools: &'a Executables,
+    work_dir: &Path,
+    report_dir: &Path,
 ) -> Result<PreparedProject<'a>> {
-    fs::create_dir(results)?;
-    let logs = results.join("logs");
-    fs::create_dir(&logs)?;
-    let checkout_dir = work.join("checkout");
+    fs::create_dir(report_dir)?;
+    let log_dir = report_dir.join("logs");
+    fs::create_dir(&log_dir)?;
+    let checkout_dir = work_dir.join("checkout");
     checkout(&project.source, &checkout_dir)?;
-    for patch in &project.patches {
-        apply_patch(&checkout_dir, &suite.dir.join(patch))?;
+    for patch in &project.setup_patches {
+        apply_patch(&checkout_dir, &suite.config_dir.join(patch))?;
     }
 
-    let config_for = |name: &str, wrapper: &Path| -> Result<PathBuf> {
+    let config_for = |name: &str, wrapper_executable: &Path| -> Result<PathBuf> {
         let file = format!("{name}.toml");
-        let path = work.join(&file);
-        wrapper_config(&checkout_dir, wrapper, &path)?;
-        fs::copy(path, results.join(&file))?;
+        let path = work_dir.join(&file);
+        write_wrapper_config(&checkout_dir, wrapper_executable, &path)?;
+        fs::copy(path, report_dir.join(&file))?;
         Ok(Path::new("..").join(file))
     };
     let nop_config = config_for("nop", &tools.nop)?;
@@ -79,31 +83,43 @@ pub fn prepare<'a>(
         data_dir: None,
         expect_reporting: false,
     };
-    let cached = |name, nextest_executable, build: &NextestBuild| Variant {
+    let with_prevtest = |name, nextest_executable, build: &NextestBuild| Variant {
         name,
         nextest_executable,
         nextest_config_file: Some(prevtest_config.clone()),
-        data_dir: Some(work.join(name)),
+        data_dir: Some(work_dir.join(name)),
         expect_reporting: build.wrapper_reporting,
     };
     let variants = vec![
-        reference("upstream", &tools.upstream, None),
-        reference("upstream + nop", &tools.upstream, Some(nop_config.clone())),
-        reference("experimental + nop", &tools.experimental, Some(nop_config)),
-        cached("upstream + prevtest", &tools.upstream, &suite.upstream),
-        cached(
+        reference("upstream", &tools.upstream_nextest, None),
+        reference(
+            "upstream + nop",
+            &tools.upstream_nextest,
+            Some(nop_config.clone()),
+        ),
+        reference(
+            "experimental + nop",
+            &tools.experimental_nextest,
+            Some(nop_config),
+        ),
+        with_prevtest(
+            "upstream + prevtest",
+            &tools.upstream_nextest,
+            &suite.upstream,
+        ),
+        with_prevtest(
             "experimental + prevtest",
-            &tools.experimental,
+            &tools.experimental_nextest,
             &suite.experimental,
         ),
     ];
     Ok(PreparedProject {
         project,
-        edit: suite.dir.join(&project.edit),
-        checkout: checkout_dir,
+        edit_patch: suite.config_dir.join(&project.edit_patch),
+        checkout_dir,
         // The edit deliberately rebuilds a test binary.
-        target: work.join("target"),
-        logs,
+        target_dir: work_dir.join("target"),
+        log_dir,
         variants,
     })
 }
@@ -125,8 +141,8 @@ fn checkout(source: &Source, dest: &Path) -> Result<()> {
     ]))
 }
 
-fn install(source: &Source, package: &str, tools: &Path) -> Result<PathBuf> {
-    let root = tools.join(&source.rev);
+fn install(source: &Source, package: &str, install_dir: &Path) -> Result<PathBuf> {
+    let root = install_dir.join(&source.rev);
     command::run(
         Command::new("cargo")
             .args([
@@ -149,7 +165,7 @@ fn tools_dir() -> Result<PathBuf> {
     struct Metadata {
         target_directory: PathBuf,
     }
-    let metadata = command::output(Command::new("cargo").current_dir(BENCH).args([
+    let metadata = command::output(Command::new("cargo").current_dir(BENCHMARK_DIR).args([
         "metadata",
         "--format-version",
         "1",
@@ -166,7 +182,7 @@ fn tools_dir() -> Result<PathBuf> {
 }
 
 fn build_nop() -> Result<PathBuf> {
-    let artifacts = command::output(Command::new("cargo").current_dir(BENCH).args([
+    let artifacts = command::output(Command::new("cargo").current_dir(BENCHMARK_DIR).args([
         "build",
         "--release",
         "--locked",
@@ -183,19 +199,23 @@ fn build_nop() -> Result<PathBuf> {
     anyhow::bail!("Cargo did not report the nop executable")
 }
 
-pub fn apply_patch(project: &Path, patch: &Path) -> Result<()> {
+pub fn apply_patch(checkout_dir: &Path, patch_file: &Path) -> Result<()> {
     command::run(
         Command::new("git")
-            .current_dir(project)
+            .current_dir(checkout_dir)
             .arg("apply")
-            .arg(patch.canonicalize()?),
+            .arg(patch_file.canonicalize()?),
     )
 }
 
-fn wrapper_config(project: &Path, wrapper: &Path, dest: &Path) -> Result<()> {
-    let path = project.join(".config/nextest.toml");
-    let mut config = if path.try_exists()? {
-        toml::from_str::<toml::Table>(&fs::read_to_string(path)?)?
+fn write_wrapper_config(
+    checkout_dir: &Path,
+    wrapper_executable: &Path,
+    config_file: &Path,
+) -> Result<()> {
+    let project_config = checkout_dir.join(".config/nextest.toml");
+    let mut config = if project_config.try_exists()? {
+        toml::from_str::<toml::Table>(&fs::read_to_string(project_config)?)?
     } else {
         toml::Table::new()
     };
@@ -208,12 +228,12 @@ fn wrapper_config(project: &Path, wrapper: &Path, dest: &Path) -> Result<()> {
     if !features.contains(&feature) {
         features.push(feature);
     }
-    let cmd = serde_json::to_string(&[wrapper])?;
+    let wrapper_command = serde_json::to_string(&[wrapper_executable])?;
     let base = toml::to_string(&config)?;
     let text = format!(
         r#"{base}
 [scripts.wrapper.prevtest-benchmark]
-command = {cmd}
+command = {wrapper_command}
 target-runner = "overrides-wrapper"
 
 [[profile.default.scripts]]
@@ -221,6 +241,6 @@ filter = "all()"
 run-wrapper = "prevtest-benchmark"
 "#
     );
-    fs::write(dest, text)?;
+    fs::write(config_file, text)?;
     Ok(())
 }

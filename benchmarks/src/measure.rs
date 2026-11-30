@@ -6,16 +6,38 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    env, fs,
+    env, fmt, fs,
     path::{Path, PathBuf},
     process::Command,
     time::Instant,
 };
 
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scenario {
+    Warmup,
+    Reference,
+    Cold,
+    Hot,
+    Edited,
+}
+
+impl fmt::Display for Scenario {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Warmup => "warmup",
+            Self::Reference => "reference",
+            Self::Cold => "cold",
+            Self::Hot => "hot",
+            Self::Edited => "edited",
+        })
+    }
+}
+
 #[derive(Serialize)]
 pub struct Sample {
     pub round: usize,
-    pub scenario: &'static str,
+    pub scenario: Scenario,
     pub variant: &'static str,
     pub seconds: f64,
     pub cached: Option<u64>,
@@ -24,136 +46,144 @@ pub struct Sample {
 
 impl PreparedProject<'_> {
     pub fn measure(&self, rounds: usize) -> Result<Vec<Sample>> {
-        let before = self.binaries()?;
-        for v in &self.variants {
-            self.time(v, "warmup", 0)?;
+        let mut original_hashes = self.binary_hashes()?;
+        for variant in &self.variants {
+            self.measure_sample(variant, Scenario::Warmup, 0)?;
         }
 
         let mut samples = Vec::new();
         for round in 0..rounds {
             for i in 0..self.variants.len() {
-                let v = &self.variants[(i + round) % self.variants.len()];
-                if let Some(data_dir) = &v.data_dir {
+                let variant = &self.variants[(i + round) % self.variants.len()];
+                if let Some(data_dir) = &variant.data_dir {
                     fs::remove_dir_all(data_dir)?;
-                    samples.push(self.time(v, "cold", round + 1)?);
-                    samples.push(self.time(v, "hot", round + 1)?);
+                    samples.push(self.measure_sample(variant, Scenario::Cold, round + 1)?);
+                    samples.push(self.measure_sample(variant, Scenario::Hot, round + 1)?);
                 } else {
-                    samples.push(self.time(v, "reference", round + 1)?);
+                    samples.push(self.measure_sample(variant, Scenario::Reference, round + 1)?);
                 }
             }
         }
 
-        let cached: Vec<_> = self
+        let prevtest_variants: Vec<_> = self
             .variants
             .iter()
-            .filter_map(|v| v.data_dir.as_ref().map(|dir| (v, dir)))
+            .filter_map(|variant| variant.data_dir.as_ref().map(|dir| (variant, dir)))
             .collect();
         if rounds > 1 {
-            for (_, path) in &cached {
-                copy_dir(path, &path.with_extension("snapshot"))?;
+            for (_, data_dir) in &prevtest_variants {
+                copy_dir(data_dir, &data_dir.with_extension("snapshot"))?;
             }
         }
-        apply_patch(&self.checkout, &self.edit)?;
-        let mut after = self.binaries()?;
-        let mut unchanged = before;
-        let id = &self.project.changed_binary;
+        apply_patch(&self.checkout_dir, &self.edit_patch)?;
+        let mut edited_hashes = self.binary_hashes()?;
+        let changed_binary_id = &self.project.changed_binary_id;
         ensure!(
-            after.remove(id) != unchanged.remove(id),
-            "edit did not change {id}"
+            edited_hashes.remove(changed_binary_id) != original_hashes.remove(changed_binary_id),
+            "edit did not change {changed_binary_id}"
         );
         ensure!(
-            after == unchanged,
+            edited_hashes == original_hashes,
             "edit changed additional binaries: {:?}",
-            after
+            edited_hashes
                 .keys()
-                .chain(unchanged.keys())
-                .filter(|k| after.get(*k) != unchanged.get(*k))
+                .chain(original_hashes.keys())
+                .filter(|k| edited_hashes.get(*k) != original_hashes.get(*k))
                 .collect::<std::collections::BTreeSet<_>>()
         );
         for round in 0..rounds {
-            for i in 0..cached.len() {
-                let (v, path) = cached[(i + round) % cached.len()];
+            for i in 0..prevtest_variants.len() {
+                let (variant, data_dir) = prevtest_variants[(i + round) % prevtest_variants.len()];
                 if round > 0 {
-                    fs::remove_dir_all(path)?;
-                    copy_dir(&path.with_extension("snapshot"), path)?;
+                    fs::remove_dir_all(data_dir)?;
+                    copy_dir(&data_dir.with_extension("snapshot"), data_dir)?;
                 }
-                samples.push(self.time(v, "edited", round + 1)?);
+                samples.push(self.measure_sample(variant, Scenario::Edited, round + 1)?);
             }
         }
         Ok(samples)
     }
 
-    pub fn command(&self, v: &Variant, action: &str) -> Result<Command> {
-        let paths = env::var_os("PATH").unwrap_or_default();
-        let bin = v
+    pub fn nextest_command(&self, variant: &Variant, subcommand: &str) -> Result<Command> {
+        let inherited_path = env::var_os("PATH").unwrap_or_default();
+        let nextest_bin_dir = variant
             .nextest_executable
             .parent()
             .context("nextest binary directory")?;
         let mut cmd = Command::new("cargo");
-        cmd.current_dir(&self.checkout)
-            .env("CARGO_TARGET_DIR", &self.target)
+        cmd.current_dir(&self.checkout_dir)
+            .env("CARGO_TARGET_DIR", &self.target_dir)
             .env(
                 "PATH",
-                env::join_paths(std::iter::once(bin.to_owned()).chain(env::split_paths(&paths)))?,
+                env::join_paths(
+                    std::iter::once(nextest_bin_dir.to_owned())
+                        .chain(env::split_paths(&inherited_path)),
+                )?,
             )
             .env_remove("PREVTEST_FORCE")
             .args([
                 "nextest",
-                action,
+                subcommand,
                 "--locked",
                 "--color",
                 "never",
                 "--profile",
                 "default",
             ])
-            .args(&self.project.args);
-        if let Some(path) = &v.nextest_config_file {
+            .args(&self.project.nextest_args);
+        if let Some(path) = &variant.nextest_config_file {
             cmd.arg("--config-file").arg(path);
         }
-        if let Some(data_dir) = &v.data_dir {
+        if let Some(data_dir) = &variant.data_dir {
             cmd.env("PREVTEST_CACHE_DIR", data_dir.join("results"))
                 .env("PREVTEST_STATE_DIR", data_dir.join("state"));
         }
         Ok(cmd)
     }
 
-    fn time(&self, v: &Variant, scenario: &'static str, round: usize) -> Result<Sample> {
-        let mut cmd = self.command(v, "run")?;
-        let path = self.logs.join(format!("{}-{scenario}-{round}.log", v.name));
-        let file = fs::File::create(&path)?;
-        cmd.stdout(file.try_clone()?).stderr(file);
+    fn measure_sample(
+        &self,
+        variant: &Variant,
+        scenario: Scenario,
+        round: usize,
+    ) -> Result<Sample> {
+        let mut cmd = self.nextest_command(variant, "run")?;
+        let log_file = self
+            .log_dir
+            .join(format!("{}-{scenario}-{round}.log", variant.name));
+        let log = fs::File::create(&log_file)?;
+        cmd.stdout(log.try_clone()?).stderr(log);
         let start = Instant::now();
         let status = cmd.status()?;
         let seconds = start.elapsed().as_secs_f64();
         eprintln!(
             "{} {scenario} {} #{round}: {seconds:.3}s",
-            self.project.name, v.name
+            self.project.name, variant.name
         );
         ensure!(
             status.success(),
             "nextest failed ({status}), see {}",
-            path.display()
+            log_file.display()
         );
-        let (cached, executed) = if v.expect_reporting {
-            let (hits, runs) = wrapper_counts(&path)?;
-            (Some(hits), Some(runs))
+        let counts = if variant.expect_reporting {
+            Some(wrapper_counts(&log_file)?)
         } else {
-            (None, None)
+            None
         };
         Ok(Sample {
             round,
             scenario,
-            variant: v.name,
+            variant: variant.name,
             seconds,
-            cached,
-            executed,
+            cached: counts.map(|counts| counts.cached),
+            executed: counts.map(|counts| counts.executed),
         })
     }
 
-    fn binaries(&self) -> Result<BTreeMap<String, blake3::Hash>> {
+    fn binary_hashes(&self) -> Result<BTreeMap<String, blake3::Hash>> {
         #[derive(Deserialize)]
         #[serde(rename_all = "kebab-case")]
-        struct List {
+        struct BinaryList {
             rust_binaries: BTreeMap<String, Binary>,
         }
         #[derive(Deserialize)]
@@ -162,8 +192,8 @@ impl PreparedProject<'_> {
             binary_path: PathBuf,
         }
 
-        let mut cmd = self.command(&self.variants[0], "list")?;
-        let list: List = serde_json::from_str(&command::output(cmd.args([
+        let mut cmd = self.nextest_command(&self.variants[0], "list")?;
+        let list: BinaryList = serde_json::from_str(&command::output(cmd.args([
             "--list-type",
             "binaries-only",
             "--message-format",
@@ -172,18 +202,18 @@ impl PreparedProject<'_> {
         let mut paths: BTreeMap<_, _> = list
             .rust_binaries
             .into_iter()
-            .map(|(id, b)| (id, b.binary_path))
+            .map(|(binary_id, binary)| (binary_id, binary.binary_path))
             .collect();
         ensure!(
-            paths.contains_key(&self.project.changed_binary),
+            paths.contains_key(&self.project.changed_binary_id),
             "unknown test binary {}, available: {:?}",
-            self.project.changed_binary,
+            self.project.changed_binary_id,
             paths.keys()
         );
         for path in &self.project.unchanged_programs {
             paths.insert(
                 format!("program:{}", path.display()),
-                self.target.join(path),
+                self.target_dir.join(path),
             );
         }
         paths
@@ -201,30 +231,36 @@ impl PreparedProject<'_> {
     }
 }
 
-fn wrapper_counts(path: &Path) -> Result<(u64, u64)> {
-    let log = fs::read_to_string(path)?;
+#[derive(Clone, Copy, Default)]
+struct WrapperCounts {
+    cached: u64,
+    executed: u64,
+}
+
+fn wrapper_counts(log_file: &Path) -> Result<WrapperCounts> {
+    let log = fs::read_to_string(log_file)?;
     let summary = log
         .lines()
         .rev()
         .find(|l| l.trim_start().starts_with("Summary"))
-        .with_context(|| format!("missing summary in {}", path.display()))?;
-    let counts = summary
+        .with_context(|| format!("missing summary in {}", log_file.display()))?;
+    let categories = summary
         .split_once("wrapper: ")
         .and_then(|(_, s)| s.split_once(')'))
         .with_context(|| format!("missing wrapper counts in {summary}"))?
         .0;
-    let (mut hits, mut runs) = (0, 0);
-    for item in counts.split(", ") {
-        let (n, category) = item
+    let mut counts = WrapperCounts::default();
+    for item in categories.split(", ") {
+        let (count, category) = item
             .split_once(' ')
             .context("invalid wrapper category count")?;
         match category {
-            "cached" => hits = n.parse()?,
-            "rerun" => runs = n.parse()?,
-            _ => anyhow::bail!("unexpected wrapper result: {item} ({})", path.display()),
+            "cached" => counts.cached = count.parse()?,
+            "rerun" => counts.executed = count.parse()?,
+            _ => anyhow::bail!("unexpected wrapper result: {item} ({})", log_file.display()),
         }
     }
-    Ok((hits, runs))
+    Ok(counts)
 }
 
 fn copy_dir(src: &Path, dest: &Path) -> Result<()> {

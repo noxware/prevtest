@@ -33,19 +33,22 @@ pub struct Project {
     pub name: String,
     #[serde(flatten)]
     pub source: Source,
-    pub args: Vec<String>,
-    pub edit: PathBuf,
-    pub changed_binary: String,
+    #[serde(rename = "args")]
+    pub nextest_args: Vec<String>,
+    #[serde(rename = "edit")]
+    pub edit_patch: PathBuf,
+    #[serde(rename = "changed_binary")]
+    pub changed_binary_id: String,
     #[serde(default)]
     pub unchanged_programs: Vec<PathBuf>,
-    #[serde(default)]
-    pub patches: Vec<PathBuf>,
+    #[serde(default, rename = "patches")]
+    pub setup_patches: Vec<PathBuf>,
 }
 
 #[derive(Deserialize, Serialize)]
 pub struct Suite {
     #[serde(skip)]
-    pub dir: PathBuf,
+    pub config_dir: PathBuf,
     pub upstream: NextestBuild,
     pub experimental: NextestBuild,
     pub prevtest: PrevtestBuild,
@@ -56,13 +59,13 @@ impl Suite {
     pub fn load(path: &Path) -> Result<Self> {
         let path = path.canonicalize()?;
         let mut suite: Suite = toml::from_str(&fs::read_to_string(&path)?)?;
-        suite.dir = path.parent().context("missing suite directory")?.to_owned();
-        suite.upstream.source.resolve()?;
-        suite.experimental.source.resolve()?;
-        suite.prevtest.source.resolve()?;
+        suite.config_dir = path.parent().context("missing suite directory")?.to_owned();
+        suite.upstream.source.resolve_revision()?;
+        suite.experimental.source.resolve_revision()?;
+        suite.prevtest.source.resolve_revision()?;
         ensure!(!suite.projects.is_empty(), "no projects configured");
         for project in &mut suite.projects {
-            project.source.resolve()?;
+            project.source.resolve_revision()?;
             ensure!(
                 Path::new(&project.name).components().count() == 1
                     && Path::new(&project.name).file_name().is_some(),
@@ -74,7 +77,7 @@ impl Suite {
 }
 
 impl Source {
-    fn resolve(&mut self) -> Result<()> {
+    fn resolve_revision(&mut self) -> Result<()> {
         if self.rev.len() == 40 && self.rev.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Ok(());
         }

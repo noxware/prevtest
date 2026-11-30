@@ -6,24 +6,24 @@ mod suite;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use setup::Tools;
+use setup::Executables;
 use std::{
     num::NonZeroUsize,
     path::{Path, PathBuf},
 };
 use suite::Suite;
 
-const BENCH: &str = env!("CARGO_MANIFEST_DIR");
+const BENCHMARK_DIR: &str = env!("CARGO_MANIFEST_DIR");
 
 #[derive(Parser)]
 #[command(about = "Benchmark nextest with and without prevtest")]
 struct Args {
-    #[arg(long, default_value_os_t = Path::new(BENCH).join("suite.toml"))]
+    #[arg(long, default_value_os_t = Path::new(BENCHMARK_DIR).join("suite.toml"))]
     config: PathBuf,
     #[arg(long, default_value_t = NonZeroUsize::new(3).unwrap())]
     rounds: NonZeroUsize,
     /// Parent directory for dated reports and logs.
-    #[arg(long, default_value_os_t = Path::new(BENCH).join("reports"))]
+    #[arg(long, default_value_os_t = Path::new(BENCHMARK_DIR).join("reports"))]
     output: PathBuf,
 }
 
@@ -31,20 +31,26 @@ fn main() -> Result<()> {
     let args = Args::parse();
     let suite = Suite::load(&args.config)?;
     let env = report::Environment::collect()?;
-    let out = report::create_dir(&args.output)?;
-    let tools = Tools::build(&suite)?;
+    let report_dir = report::create_run_dir(&args.output)?;
+    let tools = Executables::build(&suite)?;
     for project in &suite.projects {
-        let results = out.join(&project.name);
-        let work = tempfile::tempdir()?;
-        let run = setup::prepare(project, &suite, &tools, work.path(), &results)?;
+        let project_report_dir = report_dir.join(&project.name);
+        let work_dir = tempfile::tempdir()?;
+        let run = setup::prepare(
+            project,
+            &suite,
+            &tools,
+            work_dir.path(),
+            &project_report_dir,
+        )?;
         let samples = run.measure(args.rounds.get()).with_context(|| {
             format!(
                 "benchmarking {} (logs at {})",
                 project.name,
-                run.logs.display()
+                run.log_dir.display()
             )
         })?;
-        report::write(&results, &env, &suite, &run, &samples)?;
+        report::write(&project_report_dir, &env, &suite, &run, &samples)?;
     }
     Ok(())
 }
