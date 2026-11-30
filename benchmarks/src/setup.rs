@@ -1,4 +1,5 @@
-use anyhow::{Context, Result, ensure};
+use crate::command;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsStr,
@@ -16,12 +17,18 @@ pub struct Source {
 }
 
 #[derive(Deserialize, Serialize)]
-pub struct Experimental {
+pub struct NextestBuild {
     #[serde(flatten)]
     pub source: Source,
-    pub label: String,
+    pub label: Option<String>,
     #[serde(default)]
     pub wrapper_reporting: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct PrevtestBuild {
+    #[serde(flatten)]
+    pub source: Source,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -40,26 +47,10 @@ pub struct Project {
 
 #[derive(Deserialize, Serialize)]
 pub struct Suite {
-    pub upstream: Source,
-    pub experimental: Experimental,
-    pub prevtest: Source,
+    pub upstream: NextestBuild,
+    pub experimental: NextestBuild,
+    pub prevtest: PrevtestBuild,
     pub projects: Vec<Project>,
-}
-
-pub fn run(cmd: &mut Command) -> Result<()> {
-    let status = cmd.status().with_context(|| format!("starting {cmd:?}"))?;
-    ensure!(status.success(), "{cmd:?} exited with {status}");
-    Ok(())
-}
-
-pub fn output(cmd: &mut Command) -> Result<String> {
-    let out = cmd.output().with_context(|| format!("starting {cmd:?}"))?;
-    ensure!(
-        out.status.success(),
-        "{cmd:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    Ok(String::from_utf8(out.stdout)?.trim_end().to_owned())
 }
 
 impl Source {
@@ -68,8 +59,12 @@ impl Source {
             return Ok(());
         }
         let branch = format!("refs/heads/{}", self.rev);
-        let refs =
-            output(Command::new("git").args(["ls-remote", "--exit-code", &self.repo, &branch]))?;
+        let refs = command::output(Command::new("git").args([
+            "ls-remote",
+            "--exit-code",
+            &self.repo,
+            &branch,
+        ]))?;
         self.rev = refs
             .split_once('\t')
             .context("missing branch SHA")?
@@ -79,33 +74,58 @@ impl Source {
     }
 
     pub fn checkout(&self, dest: &Path) -> Result<()> {
-        run(Command::new("git").args(["init", "-q"]).arg(dest))?;
-        run(Command::new("git").current_dir(dest).args([
+        command::run(Command::new("git").args(["init", "-q"]).arg(dest))?;
+        command::run(Command::new("git").current_dir(dest).args([
             "fetch",
             "-q",
             "--depth=1",
             &self.repo,
             &self.rev,
         ]))?;
-        run(Command::new("git")
-            .current_dir(dest)
-            .args(["checkout", "-q", "--detach", &self.rev]))
+        command::run(
+            Command::new("git")
+                .current_dir(dest)
+                .args(["checkout", "-q", "--detach", &self.rev]),
+        )
     }
 
     pub fn install(&self, package: &str, tools: &Path) -> Result<PathBuf> {
         let root = tools.join(&self.rev);
-        run(Command::new("cargo")
-            .args([
-                "install", "--locked", "--git", &self.repo, "--rev", &self.rev, "--root",
-            ])
-            .arg(&root)
-            .arg(package))?;
+        command::run(
+            Command::new("cargo")
+                .args([
+                    "install", "--locked", "--git", &self.repo, "--rev", &self.rev, "--root",
+                ])
+                .arg(&root)
+                .arg(package),
+        )?;
         Ok(root.join("bin").join(package))
     }
 }
 
+pub fn tools_dir() -> Result<PathBuf> {
+    #[derive(Deserialize)]
+    struct Metadata {
+        target_directory: PathBuf,
+    }
+    let metadata = command::output(Command::new("cargo").current_dir(BENCH).args([
+        "metadata",
+        "--format-version",
+        "1",
+        "--no-deps",
+        "--locked",
+    ]))?;
+    let metadata: Metadata = serde_json::from_str(&metadata)?;
+    // A tool cached by cargo install may outlive its compiler.
+    let compiler = command::output(Command::new("rustc").arg("-vV"))?;
+    Ok(metadata
+        .target_directory
+        .join("prevtest-bench/tools")
+        .join(blake3::hash(compiler.as_bytes()).to_hex().as_str()))
+}
+
 pub fn build_nop() -> Result<PathBuf> {
-    let artifacts = output(Command::new("cargo").current_dir(BENCH).args([
+    let artifacts = command::output(Command::new("cargo").current_dir(BENCH).args([
         "build",
         "--release",
         "--locked",
@@ -123,10 +143,12 @@ pub fn build_nop() -> Result<PathBuf> {
 }
 
 pub fn apply(project: &Path, patch: &Path) -> Result<()> {
-    run(Command::new("git")
-        .current_dir(project)
-        .arg("apply")
-        .arg(patch.canonicalize()?))
+    command::run(
+        Command::new("git")
+            .current_dir(project)
+            .arg("apply")
+            .arg(patch.canonicalize()?),
+    )
 }
 
 pub fn copy_dir(src: &Path, dest: &Path) -> Result<()> {

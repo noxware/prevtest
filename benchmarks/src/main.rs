@@ -1,3 +1,4 @@
+mod command;
 mod measure;
 mod report;
 mod setup;
@@ -5,7 +6,7 @@ mod setup;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use measure::{Runs, Variant};
-use setup::{BENCH, Suite, apply, build_nop, wrapper_config};
+use setup::{BENCH, Suite, apply, build_nop, tools_dir, wrapper_config};
 use std::{
     fs,
     num::NonZeroUsize,
@@ -15,12 +16,12 @@ use std::{
 #[derive(Parser)]
 #[command(about = "Benchmark nextest with and without prevtest")]
 struct Args {
-    #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/suite.toml"))]
+    #[arg(long, default_value_os_t = Path::new(BENCH).join("suite.toml"))]
     config: PathBuf,
     #[arg(long, default_value_t = NonZeroUsize::new(3).unwrap())]
     rounds: NonZeroUsize,
     /// Parent directory for dated reports and logs.
-    #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/target/reports"))]
+    #[arg(long, default_value_os_t = Path::new(BENCH).join("reports"))]
     output: PathBuf,
 }
 
@@ -28,9 +29,9 @@ fn main() -> Result<()> {
     let args = Args::parse();
     let mut suite: Suite = toml::from_str(&fs::read_to_string(&args.config)?)?;
     let config_dir = args.config.canonicalize()?.parent().unwrap().to_owned();
-    suite.upstream.resolve()?;
+    suite.upstream.source.resolve()?;
     suite.experimental.source.resolve()?;
-    suite.prevtest.resolve()?;
+    suite.prevtest.source.resolve()?;
     ensure!(!suite.projects.is_empty(), "no projects configured");
     for p in &mut suite.projects {
         p.source.resolve()?;
@@ -43,20 +44,17 @@ fn main() -> Result<()> {
 
     let env = report::Environment::collect()?;
     fs::create_dir_all(&args.output)?;
-    let stamp = setup::output(std::process::Command::new("date").args(["-u", "+%Y%m%dT%H%M%SZ"]))?;
+    let stamp =
+        command::output(std::process::Command::new("date").args(["-u", "+%Y%m%dT%H%M%SZ"]))?;
     let out = tempfile::Builder::new()
         .prefix(&format!("{stamp}-"))
         .tempdir_in(args.output.canonicalize()?)?
         .keep();
     eprintln!("Benchmark results: {}", out.display());
-    // A tool cached by cargo install may outlive its compiler.
-    let compiler = setup::output(std::process::Command::new("rustc").arg("-vV"))?;
-    let tools = Path::new(BENCH)
-        .join("target/tools")
-        .join(blake3::hash(compiler.as_bytes()).to_hex().as_str());
-    let up = suite.upstream.install("cargo-nextest", &tools)?;
+    let tools = tools_dir()?;
+    let up = suite.upstream.source.install("cargo-nextest", &tools)?;
     let exp = suite.experimental.source.install("cargo-nextest", &tools)?;
-    let prev = suite.prevtest.install("prevtest", &tools)?;
+    let prev = suite.prevtest.source.install("prevtest", &tools)?;
     let nop = build_nop()?;
     for project in &suite.projects {
         let results = out.join(&project.name);
@@ -78,20 +76,32 @@ fn main() -> Result<()> {
         };
         let nop_config = conf("nop", &nop)?;
         let prev_config = conf("prevtest", &prev)?;
+        let upstream = (&up, &suite.upstream);
+        let experimental = (&exp, &suite.experimental);
         let variants = [
-            ("upstream", &up, None, false),
-            ("upstream + nop", &up, Some(nop_config.clone()), false),
-            ("experimental + nop", &exp, Some(nop_config), false),
-            ("upstream + prevtest", &up, Some(prev_config.clone()), true),
-            ("experimental + prevtest", &exp, Some(prev_config), true),
+            ("upstream", upstream, None, false),
+            ("upstream + nop", upstream, Some(nop_config.clone()), false),
+            ("experimental + nop", experimental, Some(nop_config), false),
+            (
+                "upstream + prevtest",
+                upstream,
+                Some(prev_config.clone()),
+                true,
+            ),
+            (
+                "experimental + prevtest",
+                experimental,
+                Some(prev_config),
+                true,
+            ),
         ]
         .into_iter()
-        .map(|(name, nextest, config, caching)| Variant {
+        .map(|(name, (nextest, build), config, caching)| Variant {
             name,
             nextest,
             config,
             cache: caching.then(|| work.path().join(name)),
-            reporting: caching && nextest == &exp && suite.experimental.wrapper_reporting,
+            reporting: caching && build.wrapper_reporting,
         })
         .collect();
         // Isolate artifacts because the edit deliberately rebuilds a test binary.

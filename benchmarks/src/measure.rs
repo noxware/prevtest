@@ -1,4 +1,5 @@
-use crate::setup::{Project, apply, copy_dir, output, shell_word};
+use crate::command;
+use crate::setup::{Project, apply, copy_dir, shell_word};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -141,7 +142,7 @@ impl Runs<'_> {
         }
 
         let mut cmd = self.command(&self.variants[0], "list")?;
-        let list: List = serde_json::from_str(&output(cmd.args([
+        let list: List = serde_json::from_str(&command::output(cmd.args([
             "--list-type",
             "binaries-only",
             "--message-format",

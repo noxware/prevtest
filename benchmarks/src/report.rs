@@ -1,6 +1,7 @@
 use crate::{
+    command,
     measure::{Runs, Sample},
-    setup::{Project, Suite, output},
+    setup::{Project, Suite},
 };
 use anyhow::Result;
 use serde::Serialize;
@@ -19,9 +20,9 @@ pub struct Environment {
 impl Environment {
     pub fn collect() -> Result<Self> {
         let root = Path::new(crate::setup::BENCH);
-        let git = |args: &[&str]| output(Command::new("git").current_dir(root).args(args));
+        let git = |args: &[&str]| command::output(Command::new("git").current_dir(root).args(args));
         let cpu = if cfg!(target_os = "macos") {
-            output(Command::new("sysctl").args(["-n", "machdep.cpu.brand_string"]))?
+            command::output(Command::new("sysctl").args(["-n", "machdep.cpu.brand_string"]))?
         } else {
             std::fs::read_to_string("/proc/cpuinfo")?
                 .lines()
@@ -38,9 +39,9 @@ impl Environment {
             runner.push_str(" (working tree modified)");
         }
         Ok(Self {
-            date: output(Command::new("date").args(["-u", "+%Y-%m-%d %H:%M:%S UTC"]))?,
-            system: output(Command::new("uname").arg("-srm"))?,
-            rust: output(Command::new("rustc").arg("-V"))?,
+            date: command::output(Command::new("date").args(["-u", "+%Y-%m-%d %H:%M:%S UTC"]))?,
+            system: command::output(Command::new("uname").arg("-srm"))?,
+            rust: command::output(Command::new("rustc").arg("-V"))?,
             cpu,
             runner,
             branch: git(&["branch", "--show-current"])?,
@@ -75,12 +76,19 @@ pub fn markdown(
         project.name, env.date, env.cpu, env.system, env.rust, env.runner, env.branch
     );
     for (name, source) in [
-        ("upstream", &suite.upstream),
         (
-            suite.experimental.label.as_str(),
+            suite.upstream.label.as_deref().unwrap_or("upstream"),
+            &suite.upstream.source,
+        ),
+        (
+            suite
+                .experimental
+                .label
+                .as_deref()
+                .unwrap_or("experimental"),
             &suite.experimental.source,
         ),
-        ("prevtest", &suite.prevtest),
+        ("prevtest", &suite.prevtest.source),
         (project.name.as_str(), &project.source),
     ] {
         writeln!(md, "| {name} | {} | `{}` |", source.repo, source.rev)?;
