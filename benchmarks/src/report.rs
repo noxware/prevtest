@@ -20,7 +20,6 @@ pub struct Environment {
     system: String,
     cpu: String,
     rust: String,
-    #[serde(rename = "runner")]
     runner_commit: String,
     branch: String,
 }

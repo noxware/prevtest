@@ -33,15 +33,12 @@ pub struct Project {
     pub name: String,
     #[serde(flatten)]
     pub source: Source,
-    #[serde(rename = "args")]
     pub nextest_args: Vec<String>,
-    #[serde(rename = "edit")]
     pub edit_patch: PathBuf,
-    #[serde(rename = "changed_binary")]
     pub changed_binary_id: String,
     #[serde(default)]
     pub unchanged_programs: Vec<PathBuf>,
-    #[serde(default, rename = "patches")]
+    #[serde(default)]
     pub setup_patches: Vec<PathBuf>,
 }
 
