@@ -223,7 +223,11 @@ Runner: `{}` on `{}`. Tools built in release mode.
             .map(quote_shell_arg)
             .collect::<Vec<_>>()
             .join(" ");
-        writeln!(md, "# {}\n{line}", variant.name)?;
+        writeln!(
+            md,
+            "# {} (nextest {})\n{line}",
+            variant.name, variant.nextest_commit
+        )?;
     }
     writeln!(md, "```")?;
     Ok(md)

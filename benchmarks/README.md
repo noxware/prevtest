@@ -9,7 +9,8 @@ cargo run --locked -p prevtest-bench
 The runner builds the tools in release mode and runs ripgrep using Cargo's
 test profile. Each variant gets a warmup, followed by three timed samples per
 case. The edit and rebuild happen outside the timer, in a temporary checkout
-with its own target directory.
+with its own target directory. After the rebuild, upstream nextest runs the
+edited suite once without a wrapper before sampling starts.
 
 [suite.toml](suite.toml) selects the repositories and revisions. A revision
 can be a full commit SHA or a branch. Each project entry specifies its

@@ -15,9 +15,10 @@ use std::{
 };
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Scenario {
     Warmup,
+    EditedWarmup,
     Reference,
     Cold,
     Hot,
@@ -28,6 +29,7 @@ impl fmt::Display for Scenario {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Warmup => "warmup",
+            Self::EditedWarmup => "edited-warmup",
             Self::Reference => "reference",
             Self::Cold => "cold",
             Self::Hot => "hot",
@@ -49,7 +51,12 @@ pub struct Sample {
 impl PreparedProject<'_> {
     /// Warms up the variants, then collects samples for each benchmark scenario.
     pub fn measure(&self, rounds: usize) -> Result<Vec<Sample>> {
-        let mut original_hashes = self.binary_hashes()?;
+        let baseline = self
+            .variants
+            .iter()
+            .find(|variant| variant.nextest_config_file.is_none())
+            .context("missing nextest baseline without a wrapper")?;
+        let mut original_hashes = self.binary_hashes(baseline)?;
         for variant in &self.variants {
             self.measure_sample(variant, Scenario::Warmup, 0)?;
         }
@@ -79,7 +86,7 @@ impl PreparedProject<'_> {
             }
         }
         apply_patch(&self.checkout_dir, &self.edit_patch)?;
-        let mut edited_hashes = self.binary_hashes()?;
+        let mut edited_hashes = self.binary_hashes(baseline)?;
         let changed_binary_id = &self.project.changed_binary_id;
         ensure!(
             edited_hashes.remove(changed_binary_id) != original_hashes.remove(changed_binary_id),
@@ -94,6 +101,8 @@ impl PreparedProject<'_> {
                 .filter(|k| edited_hashes.get(*k) != original_hashes.get(*k))
                 .collect::<std::collections::BTreeSet<_>>()
         );
+        // Run the rebuilt tests once while both prevtest caches still hold the original results.
+        self.measure_sample(baseline, Scenario::EditedWarmup, 0)?;
         for round in 0..rounds {
             for i in 0..prevtest_variants.len() {
                 let (variant, data_dir) = prevtest_variants[(i + round) % prevtest_variants.len()];
@@ -184,7 +193,7 @@ impl PreparedProject<'_> {
         })
     }
 
-    fn binary_hashes(&self) -> Result<BTreeMap<String, blake3::Hash>> {
+    fn binary_hashes(&self, baseline: &Variant) -> Result<BTreeMap<String, blake3::Hash>> {
         #[derive(Deserialize)]
         #[serde(rename_all = "kebab-case")]
         struct BinaryList {
@@ -196,7 +205,7 @@ impl PreparedProject<'_> {
             binary_path: PathBuf,
         }
 
-        let mut cmd = self.nextest_command(&self.variants[0], "list")?;
+        let mut cmd = self.nextest_command(baseline, "list")?;
         let list: BinaryList = serde_json::from_str(&command::output(cmd.args([
             "--list-type",
             "binaries-only",
