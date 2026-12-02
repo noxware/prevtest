@@ -1,0 +1,36 @@
+[upstream]
+label = "base of experimental"
+repo = "https://github.com/nextest-rs/nextest"
+rev = "d225b1daf362c1ca8e5e048132618c1a81c57a28"
+
+[experimental]
+repo = "https://github.com/noxware/nextest"
+rev = "17cbd0ec5415ed0d6204f2852deba35c71ac74dc"
+label = "wrapper reporting"
+wrapper_reporting = true
+
+[[projects]]
+name = "ripgrep"
+repo = "https://github.com/noxware/ripgrep"
+rev = "8fe6f06e3312b6a79221c25fb5ff10d5e69023c2"
+nextest_args = ["--workspace"]
+unchanged_programs = ["debug/rg"]
+
+[projects.test_edit]
+patch = "ripgrep-edit.patch"
+binary_id = "grep-searcher"
+
+[[projects]]
+name = "rust-analyzer"
+repo = "https://github.com/rust-lang/rust-analyzer"
+rev = "0c4d74686b21f2b3bd8872b6d3cf36ad2e740d49"
+nextest_args = ["--workspace"]
+
+[projects.test_edit]
+patch = "rust-analyzer-edit.patch"
+binary_id = "parser"
+
+[projects.shared_library_edit]
+patch = "rust-analyzer-parser-library.patch"
+crate_name = "parser"
+dependent_binary_id = "syntax"

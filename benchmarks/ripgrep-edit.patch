@@ -1,0 +1,9 @@
+--- a/crates/searcher/src/testutil.rs
++++ b/crates/searcher/src/testutil.rs
+@@ -251,5 +251,5 @@
+         // Check for configuration errors.
+         if self.expected_no_line_number.is_none() {
+-            panic!("an 'expected' string with NO line numbers must be given");
++            panic!("an 'expected' string with No line numbers must be given");
+         }
+         if self.line_number && self.expected_with_line_number.is_none() {
