@@ -36,13 +36,25 @@ pub struct Project {
     #[serde(flatten)]
     pub source: Source,
     pub nextest_args: Vec<String>,
-    /// Path as written in the suite file. Relative paths start at its directory.
-    pub edit_patch: PathBuf,
-    pub changed_binary_id: String,
+    pub test_edit: TestEdit,
+    pub shared_library_edit: Option<SharedLibraryEdit>,
     #[serde(default)]
     pub unchanged_programs: Vec<PathBuf>,
     #[serde(default)]
     pub setup_patches: Vec<PathBuf>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct TestEdit {
+    pub patch: PathBuf,
+    pub binary_id: String,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct SharedLibraryEdit {
+    pub patch: PathBuf,
+    pub crate_name: String,
+    pub dependent_binary_id: String,
 }
 
 #[derive(Deserialize, Serialize)]

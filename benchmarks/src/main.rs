@@ -44,7 +44,7 @@ fn main() -> Result<()> {
             work_dir.path(),
             &project_report_dir,
         )?;
-        let samples = run.measure(args.rounds.get()).with_context(|| {
+        let measurements = run.measure(args.rounds.get()).with_context(|| {
             format!(
                 "benchmarking {} (logs at {})",
                 project.name,
@@ -57,7 +57,7 @@ fn main() -> Result<()> {
             &env,
             &suite,
             &run,
-            &samples,
+            &measurements,
         )?;
     }
     let path = report_dir.join("report.md");

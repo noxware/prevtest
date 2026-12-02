@@ -18,22 +18,26 @@ use std::{
 #[serde(rename_all = "kebab-case")]
 pub enum Scenario {
     Warmup,
-    EditedWarmup,
+    TestEditWarmup,
+    SharedLibraryEditWarmup,
     Reference,
     Cold,
     Hot,
-    Edited,
+    TestEdited,
+    SharedLibraryEdited,
 }
 
 impl fmt::Display for Scenario {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Warmup => "warmup",
-            Self::EditedWarmup => "edited-warmup",
+            Self::TestEditWarmup => "test-edit-warmup",
+            Self::SharedLibraryEditWarmup => "shared-library-edit-warmup",
             Self::Reference => "reference",
             Self::Cold => "cold",
             Self::Hot => "hot",
-            Self::Edited => "edited",
+            Self::TestEdited => "test-edited",
+            Self::SharedLibraryEdited => "shared-library-edited",
         })
     }
 }
@@ -48,15 +52,20 @@ pub struct Sample {
     pub executed: Option<u64>,
 }
 
+pub struct Measurements {
+    pub samples: Vec<Sample>,
+    pub shared_edit_binaries: Vec<String>,
+}
+
 impl PreparedProject<'_> {
     /// Records each run in execution order, including warmups.
-    pub fn measure(&self, rounds: usize) -> Result<Vec<Sample>> {
+    pub fn measure(&self, rounds: usize) -> Result<Measurements> {
         let baseline = self
             .variants
             .iter()
             .find(|variant| variant.nextest_config_file.is_none())
             .context("missing nextest baseline without a wrapper")?;
-        let mut original_hashes = self.binary_hashes(baseline)?;
+        let original_hashes = self.binary_hashes(baseline)?;
         let mut samples = Vec::new();
         for variant in &self.variants {
             samples.push(self.measure_sample(variant, Scenario::Warmup, 0)?);
@@ -80,37 +89,83 @@ impl PreparedProject<'_> {
             .iter()
             .filter_map(|variant| variant.data_dir.as_ref().map(|dir| (variant, dir)))
             .collect();
-        if rounds > 1 {
-            for (_, data_dir) in &prevtest_variants {
-                copy_dir(data_dir, &data_dir.with_extension("snapshot"))?;
+        for (_, data_dir) in &prevtest_variants {
+            copy_dir(data_dir, &data_dir.with_extension("snapshot"))?;
+        }
+
+        let test_edit = &self.project.test_edit;
+        let test_patch = self.config_dir.join(&test_edit.patch);
+        apply_patch(&self.checkout_dir, &test_patch)?;
+        let changed = self.changed_test_binaries(baseline, &original_hashes)?;
+        ensure!(
+            changed == [test_edit.binary_id.as_str()],
+            "test edit should only change {}, changed: {changed:?}",
+            test_edit.binary_id
+        );
+        samples.push(self.measure_sample(baseline, Scenario::TestEditWarmup, 0)?);
+        samples.extend(self.measure_edit(Scenario::TestEdited, rounds, &prevtest_variants)?);
+
+        let mut shared_edit_binaries = Vec::new();
+        if let Some(edit) = &self.project.shared_library_edit {
+            command::run(
+                Command::new("git")
+                    .current_dir(&self.checkout_dir)
+                    .args(["apply", "--reverse"])
+                    .arg(&test_patch),
+            )?;
+            apply_patch(&self.checkout_dir, &self.config_dir.join(&edit.patch))?;
+            shared_edit_binaries = self.changed_test_binaries(baseline, &original_hashes)?;
+            ensure!(
+                shared_edit_binaries.contains(&edit.dependent_binary_id),
+                "shared library edit did not change the expected dependent {}, changed: {shared_edit_binaries:?}",
+                edit.dependent_binary_id
+            );
+            samples.push(self.measure_sample(baseline, Scenario::SharedLibraryEditWarmup, 0)?);
+            samples.extend(self.measure_edit(
+                Scenario::SharedLibraryEdited,
+                rounds,
+                &prevtest_variants,
+            )?);
+        }
+        Ok(Measurements {
+            samples,
+            shared_edit_binaries,
+        })
+    }
+
+    fn changed_test_binaries(
+        &self,
+        baseline: &Variant,
+        original: &BTreeMap<String, blake3::Hash>,
+    ) -> Result<Vec<String>> {
+        let edited = self.binary_hashes(baseline)?;
+        ensure!(
+            edited.keys().eq(original.keys()),
+            "edit changed the set of binaries"
+        );
+        let mut changed = Vec::new();
+        for (id, hash) in edited {
+            if original[&id] != hash {
+                ensure!(!id.starts_with("program:"), "edit changed {id}");
+                changed.push(id);
             }
         }
-        apply_patch(&self.checkout_dir, &self.edit_patch)?;
-        let mut edited_hashes = self.binary_hashes(baseline)?;
-        let changed_binary_id = &self.project.changed_binary_id;
-        ensure!(
-            edited_hashes.remove(changed_binary_id) != original_hashes.remove(changed_binary_id),
-            "edit did not change {changed_binary_id}"
-        );
-        ensure!(
-            edited_hashes == original_hashes,
-            "edit changed additional binaries: {:?}",
-            edited_hashes
-                .keys()
-                .chain(original_hashes.keys())
-                .filter(|k| edited_hashes.get(*k) != original_hashes.get(*k))
-                .collect::<std::collections::BTreeSet<_>>()
-        );
-        // Run the rebuilt tests once while both prevtest caches still hold the original results.
-        samples.push(self.measure_sample(baseline, Scenario::EditedWarmup, 0)?);
+        Ok(changed)
+    }
+
+    fn measure_edit(
+        &self,
+        scenario: Scenario,
+        rounds: usize,
+        variants: &[(&Variant, &PathBuf)],
+    ) -> Result<Vec<Sample>> {
+        let mut samples = Vec::new();
         for round in 0..rounds {
-            for i in 0..prevtest_variants.len() {
-                let (variant, data_dir) = prevtest_variants[(i + round) % prevtest_variants.len()];
-                if round > 0 {
-                    fs::remove_dir_all(data_dir)?;
-                    copy_dir(&data_dir.with_extension("snapshot"), data_dir)?;
-                }
-                samples.push(self.measure_sample(variant, Scenario::Edited, round + 1)?);
+            for i in 0..variants.len() {
+                let (variant, data_dir) = variants[(i + round) % variants.len()];
+                fs::remove_dir_all(data_dir)?;
+                copy_dir(&data_dir.with_extension("snapshot"), data_dir)?;
+                samples.push(self.measure_sample(variant, scenario, round + 1)?);
             }
         }
         Ok(samples)
@@ -218,9 +273,9 @@ impl PreparedProject<'_> {
             .map(|(binary_id, binary)| (binary_id, binary.binary_path))
             .collect();
         ensure!(
-            paths.contains_key(&self.project.changed_binary_id),
+            paths.contains_key(&self.project.test_edit.binary_id),
             "unknown test binary {}, available: {:?}",
-            self.project.changed_binary_id,
+            self.project.test_edit.binary_id,
             paths.keys()
         );
         for path in &self.project.unchanged_programs {
@@ -269,10 +324,19 @@ fn wrapper_counts(log_file: &Path) -> Result<WrapperCounts> {
             .context("invalid wrapper category count")?;
         match category {
             "cached" => counts.cached = count.parse()?,
-            "rerun" => counts.executed = count.parse()?,
+            "executed" | "rerun" => counts.executed = count.parse()?,
             _ => anyhow::bail!("unexpected wrapper result: {item} ({})", log_file.display()),
         }
     }
+    let tests_run: u64 = summary
+        .split_once(']')
+        .and_then(|(_, stats)| stats.split_whitespace().next())
+        .context("missing test count in nextest summary")?
+        .parse()?;
+    ensure!(
+        counts.cached + counts.executed == tests_run,
+        "incomplete wrapper reporting in {summary}"
+    );
     Ok(counts)
 }
 

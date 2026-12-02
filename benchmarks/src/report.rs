@@ -2,7 +2,7 @@
 
 use crate::{
     command,
-    measure::{Sample, Scenario},
+    measure::{Measurements, Sample, Scenario},
     setup::PreparedProject,
     suite::Suite,
 };
@@ -96,13 +96,14 @@ pub fn record_project(
     env: &Environment,
     suite: &Suite,
     runs: &PreparedProject,
-    samples: &[Sample],
+    measurements: &Measurements,
 ) -> Result<()> {
     let project = runs.project;
     for (i, patch) in project
         .setup_patches
         .iter()
-        .chain([&project.edit_patch])
+        .chain([&project.test_edit.patch])
+        .chain(project.shared_library_edit.iter().map(|edit| &edit.patch))
         .enumerate()
     {
         fs::copy(
@@ -113,10 +114,11 @@ pub fn record_project(
     fs::write(
         report_dir.join("samples.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
-            "environment":env, "suite":suite, "samples":samples
+            "environment":env, "suite":suite, "samples":measurements.samples,
+            "shared_edit_binaries":measurements.shared_edit_binaries
         }))?,
     )?;
-    append_project(md, runs, samples)
+    append_project(md, runs, measurements)
 }
 
 /// Starts the run report with the environment and tools shared by all projects.
@@ -154,12 +156,17 @@ Runner: `{}` on `{}`. Tools built in release mode.
     }
     writeln!(
         md,
-        "\nEach project's baseline is upstream nextest running its suite without a wrapper. The nop wrapper forwards each test and its output."
+        "\nEach project's baseline is upstream nextest running its suite without a wrapper. The nop wrapper forwards each test and its output. The nop-reporter does the same and writes one JSON report per test."
     )?;
     Ok(md)
 }
 
-fn append_project(md: &mut String, runs: &PreparedProject, samples: &[Sample]) -> Result<()> {
+fn append_project(
+    md: &mut String,
+    runs: &PreparedProject,
+    measurements: &Measurements,
+) -> Result<()> {
+    let samples = &measurements.samples;
     let project = runs.project;
     writeln!(
         md,
@@ -191,8 +198,12 @@ fn append_project(md: &mut String, runs: &PreparedProject, samples: &[Sample]) -
     )?;
     let edited = format!(
         "The cache holds results from before the edit. Only the `{}` test binary changed. The edit and rebuild happened before timing.",
-        project.changed_binary_id
+        project.test_edit.binary_id
     );
+    let shared_edit = project.shared_library_edit.as_ref().map(|edit| format!(
+        "The same edit to shared code in `{}` is used across benchmarks. It changed {} test binaries, including `{}`. Starting with the pre-edit cache, we measure test reuse and suite time after the rebuild.",
+        edit.crate_name, measurements.shared_edit_binaries.len(), edit.dependent_binary_id
+    ));
     for (scenario, description) in [
         (Scenario::Reference, ""),
         (
@@ -203,8 +214,14 @@ fn append_project(md: &mut String, runs: &PreparedProject, samples: &[Sample]) -
             Scenario::Hot,
             "Each run reuses the results and file hashes from the preceding cold run.",
         ),
-        (Scenario::Edited, edited.as_str()),
-    ] {
+        (Scenario::TestEdited, edited.as_str()),
+    ]
+    .into_iter()
+    .chain(
+        shared_edit
+            .as_deref()
+            .map(|text| (Scenario::SharedLibraryEdited, text)),
+    ) {
         writeln!(md, "\n### {scenario}")?;
         if !description.is_empty() {
             writeln!(md, "\n{description}")?;

@@ -17,14 +17,23 @@ name = "ripgrep"
 repo = "https://github.com/noxware/ripgrep"
 rev = "8fe6f06e3312b6a79221c25fb5ff10d5e69023c2"
 nextest_args = ["--workspace"]
-edit_patch = "ripgrep-edit.patch"
-changed_binary_id = "grep-searcher"
 unchanged_programs = ["debug/rg"]
+
+[projects.test_edit]
+patch = "ripgrep-edit.patch"
+binary_id = "grep-searcher"
 
 [[projects]]
 name = "rust-analyzer"
 repo = "https://github.com/rust-lang/rust-analyzer"
 rev = "0c4d74686b21f2b3bd8872b6d3cf36ad2e740d49"
 nextest_args = ["--workspace"]
-edit_patch = "rust-analyzer-edit.patch"
-changed_binary_id = "parser"
+
+[projects.test_edit]
+patch = "rust-analyzer-edit.patch"
+binary_id = "parser"
+
+[projects.shared_library_edit]
+patch = "rust-analyzer-parser-library.patch"
+crate_name = "parser"
+dependent_binary_id = "syntax"

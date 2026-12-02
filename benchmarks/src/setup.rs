@@ -17,6 +17,7 @@ pub struct Executables {
     experimental_nextest: PathBuf,
     prevtest: PathBuf,
     nop: PathBuf,
+    nop_reporter: PathBuf,
 }
 
 impl Executables {
@@ -31,7 +32,8 @@ impl Executables {
                 &install_dir,
             )?,
             prevtest: install(&suite.prevtest.source, "prevtest", &install_dir)?,
-            nop: build_nop()?,
+            nop: build_wrapper("prevtest-bench-nop")?,
+            nop_reporter: build_wrapper("prevtest-bench-nop-reporter")?,
         })
     }
 }
@@ -49,8 +51,8 @@ pub struct PreparedProject<'a> {
     pub project: &'a Project,
     pub checkout_dir: PathBuf,
     pub target_dir: PathBuf,
-    /// Absolute path to the patch used in the edited scenario.
-    pub edit_patch: PathBuf,
+    /// Project patch paths are relative to the suite file.
+    pub config_dir: &'a Path,
     pub log_dir: PathBuf,
     pub variants: Vec<Variant<'a>>,
 }
@@ -75,7 +77,7 @@ pub fn prepare<'a>(
     let variants = variants_for_project(&checkout_dir, work_dir, report_dir, suite, tools)?;
     Ok(PreparedProject {
         project,
-        edit_patch: suite.config_dir.join(&project.edit_patch),
+        config_dir: &suite.config_dir,
         checkout_dir,
         // The edit deliberately rebuilds a test binary.
         target_dir: work_dir.join("target"),
@@ -115,7 +117,7 @@ fn variants_for_project<'a>(
         data_dir: Some(work_dir.join(name)),
         expect_reporting: build.wrapper_reporting,
     };
-    Ok(vec![
+    let mut variants = vec![
         reference("upstream", &tools.upstream_nextest, None),
         reference(
             "upstream + nop",
@@ -127,6 +129,18 @@ fn variants_for_project<'a>(
             &tools.experimental_nextest,
             Some(nop_config),
         ),
+    ];
+    if suite.experimental.wrapper_reporting {
+        variants.push(Variant {
+            expect_reporting: true,
+            ..reference(
+                "experimental + nop-reporter",
+                &tools.experimental_nextest,
+                Some(config_for("nop-reporter", &tools.nop_reporter)?),
+            )
+        });
+    }
+    variants.extend([
         with_prevtest(
             "upstream + prevtest",
             &tools.upstream_nextest,
@@ -137,7 +151,8 @@ fn variants_for_project<'a>(
             &tools.experimental_nextest,
             &suite.experimental,
         ),
-    ])
+    ]);
+    Ok(variants)
 }
 
 fn checkout(source: &Source, dest: &Path) -> Result<()> {
@@ -197,13 +212,13 @@ fn tools_dir() -> Result<PathBuf> {
         .join(blake3::hash(compiler.as_bytes()).to_hex().as_str()))
 }
 
-fn build_nop() -> Result<PathBuf> {
+fn build_wrapper(binary_name: &str) -> Result<PathBuf> {
     let artifacts = command::output(Command::new("cargo").current_dir(BENCHMARK_DIR).args([
         "build",
         "--release",
         "--locked",
         "--bin",
-        "prevtest-bench-nop",
+        binary_name,
         "--message-format=json",
     ]))?;
     for line in artifacts.lines() {
@@ -212,7 +227,7 @@ fn build_nop() -> Result<PathBuf> {
             return Ok(path.into());
         }
     }
-    anyhow::bail!("Cargo did not report the nop executable")
+    anyhow::bail!("Cargo did not report the {binary_name} executable")
 }
 
 /// Applies a patch to the checkout's working tree.

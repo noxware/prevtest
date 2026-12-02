@@ -1,0 +1,11 @@
+--- a/crates/parser/src/parser.rs
++++ b/crates/parser/src/parser.rs
+@@ -17,7 +17,7 @@
+ /// `NonZeroU32` is always valid here. Panics only on a parser bug.
+ #[inline]
+ fn fwd_parent(offset: u32) -> NonZeroU32 {
+-    NonZeroU32::new(offset).expect("forward-parent offset must be non-zero")
++    NonZeroU32::new(offset).expect("Forward-parent offset must be non-zero")
+ }
+ 
+ /// `Parser` struct provides the low-level API for
