@@ -10,6 +10,7 @@ use setup::Executables;
 use std::{
     num::NonZeroUsize,
     path::{Path, PathBuf},
+    time::Instant,
 };
 use suite::Suite;
 
@@ -28,6 +29,7 @@ struct Args {
 }
 
 fn main() -> Result<()> {
+    let start = Instant::now();
     let args = Args::parse();
     let suite = Suite::load(&args.config)?;
     let env = report::Environment::collect()?;
@@ -62,6 +64,8 @@ fn main() -> Result<()> {
     }
     let path = report_dir.join("report.md");
     std::fs::write(&path, markdown)?;
+    let seconds = start.elapsed().as_secs();
+    eprintln!("Total time: {}m {:02}s", seconds / 60, seconds % 60);
     eprintln!("{}", path.display());
     Ok(())
 }
