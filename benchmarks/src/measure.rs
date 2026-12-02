@@ -49,7 +49,7 @@ pub struct Sample {
 }
 
 impl PreparedProject<'_> {
-    /// Warms up the variants, then collects samples for each benchmark scenario.
+    /// Records each run in execution order, including warmups.
     pub fn measure(&self, rounds: usize) -> Result<Vec<Sample>> {
         let baseline = self
             .variants
@@ -57,11 +57,11 @@ impl PreparedProject<'_> {
             .find(|variant| variant.nextest_config_file.is_none())
             .context("missing nextest baseline without a wrapper")?;
         let mut original_hashes = self.binary_hashes(baseline)?;
+        let mut samples = Vec::new();
         for variant in &self.variants {
-            self.measure_sample(variant, Scenario::Warmup, 0)?;
+            samples.push(self.measure_sample(variant, Scenario::Warmup, 0)?);
         }
 
-        let mut samples = Vec::new();
         for round in 0..rounds {
             for i in 0..self.variants.len() {
                 let variant = &self.variants[(i + round) % self.variants.len()];
@@ -102,7 +102,7 @@ impl PreparedProject<'_> {
                 .collect::<std::collections::BTreeSet<_>>()
         );
         // Run the rebuilt tests once while both prevtest caches still hold the original results.
-        self.measure_sample(baseline, Scenario::EditedWarmup, 0)?;
+        samples.push(self.measure_sample(baseline, Scenario::EditedWarmup, 0)?);
         for round in 0..rounds {
             for i in 0..prevtest_variants.len() {
                 let (variant, data_dir) = prevtest_variants[(i + round) % prevtest_variants.len()];

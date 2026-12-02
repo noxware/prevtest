@@ -169,7 +169,7 @@ Runner: `{}` on `{}`. Tools built in release mode.
     }
     let mut baseline_times = samples
         .iter()
-        .filter(|s| s.variant == "upstream")
+        .filter(|s| s.scenario == Scenario::Reference && s.variant == "upstream")
         .map(|s| s.seconds)
         .collect::<Vec<_>>();
     baseline_times.sort_by(f64::total_cmp);
