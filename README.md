@@ -40,6 +40,12 @@ Then run:
 cargo nextest run
 ```
 
+**Optional:** To see which test results came from the cache and how many hits you got, use [this patched version of nextest](https://github.com/noxware/nextest/tree/wrapper-report) for now.
+
+```sh
+cargo install --git https://github.com/noxware/nextest --branch wrapper-report --locked cargo-nextest
+```
+
 ## Options
 
 | Environment variable | Default | Description |
