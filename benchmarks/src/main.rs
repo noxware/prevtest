@@ -32,6 +32,7 @@ fn main() -> Result<()> {
     let suite = Suite::load(&args.config)?;
     let env = report::Environment::collect()?;
     let report_dir = report::create_run_dir(&args.output)?;
+    let mut markdown = report::header(&env, &suite)?;
     let tools = Executables::build(&suite)?;
     for project in &suite.projects {
         let project_report_dir = report_dir.join(&project.name);
@@ -50,7 +51,17 @@ fn main() -> Result<()> {
                 run.log_dir.display()
             )
         })?;
-        report::write(&project_report_dir, &env, &suite, &run, &samples)?;
+        report::record_project(
+            &mut markdown,
+            &project_report_dir,
+            &env,
+            &suite,
+            &run,
+            &samples,
+        )?;
     }
+    let path = report_dir.join("report.md");
+    std::fs::write(&path, markdown)?;
+    eprintln!("{}", path.display());
     Ok(())
 }

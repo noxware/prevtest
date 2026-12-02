@@ -89,8 +89,9 @@ pub fn create_run_dir(output: &Path) -> Result<PathBuf> {
     Ok(out)
 }
 
-/// Saves one project's raw samples and summarizes them against the upstream baseline.
-pub fn write(
+/// Saves the project's raw data and adds its results to the run report.
+pub fn record_project(
+    md: &mut String,
     report_dir: &Path,
     env: &Environment,
     suite: &Suite,
@@ -115,21 +116,13 @@ pub fn write(
             "environment":env, "suite":suite, "samples":samples
         }))?,
     )?;
-    let report = report_dir.join("report.md");
-    fs::write(&report, markdown(env, suite, runs, samples)?)?;
-    eprintln!("{}", report.display());
-    Ok(())
+    append_project(md, runs, samples)
 }
 
-fn markdown(
-    env: &Environment,
-    suite: &Suite,
-    runs: &PreparedProject,
-    samples: &[Sample],
-) -> Result<String> {
-    let project = runs.project;
+/// Starts the run report with the environment and tools shared by all projects.
+pub fn header(env: &Environment, suite: &Suite) -> Result<String> {
     let mut md = format!(
-        "# {} wrapper benchmarks
+        "# prevtest wrapper benchmarks
 
 {} | {} | {} | {}
 
@@ -138,7 +131,7 @@ Runner: `{}` on `{}`. Tools built in release mode.
 | Build | Repository | Commit |
 | --- | --- | --- |
 ",
-        project.name, env.date, env.cpu, env.system, env.rust, env.runner_commit, env.branch
+        env.date, env.cpu, env.system, env.rust, env.runner_commit, env.branch
     );
     for (name, label, source) in [
         (
@@ -152,7 +145,6 @@ Runner: `{}` on `{}`. Tools built in release mode.
             &suite.experimental.source,
         ),
         ("prevtest", None, &suite.prevtest.source),
-        (project.name.as_str(), None, &project.source),
     ] {
         write!(md, "| {name}")?;
         if let Some(label) = label {
@@ -160,6 +152,20 @@ Runner: `{}` on `{}`. Tools built in release mode.
         }
         writeln!(md, " | `{}` | `{}` |", source.repo, source.rev)?;
     }
+    writeln!(
+        md,
+        "\nEach project's baseline is upstream nextest running its suite without a wrapper. The nop wrapper forwards each test and its output."
+    )?;
+    Ok(md)
+}
+
+fn append_project(md: &mut String, runs: &PreparedProject, samples: &[Sample]) -> Result<()> {
+    let project = runs.project;
+    writeln!(
+        md,
+        "\n## {}\n\nProject under test: `{}` at `{}`.",
+        project.name, project.source.repo, project.source.rev
+    )?;
     let upstream = runs
         .variants
         .iter()
@@ -188,10 +194,7 @@ Runner: `{}` on `{}`. Tools built in release mode.
         project.changed_binary_id
     );
     for (scenario, description) in [
-        (
-            Scenario::Reference,
-            "Upstream nextest alone is the baseline for all percentages. The nop wrapper forwards each test and its output.",
-        ),
+        (Scenario::Reference, ""),
         (
             Scenario::Cold,
             "Each run starts with empty prevtest results and file hash state.",
@@ -202,13 +205,13 @@ Runner: `{}` on `{}`. Tools built in release mode.
         ),
         (Scenario::Edited, edited.as_str()),
     ] {
+        writeln!(md, "\n### {scenario}")?;
+        if !description.is_empty() {
+            writeln!(md, "\n{description}")?;
+        }
         writeln!(
             md,
             "
-## {scenario}
-
-{description}
-
 | Variant | Median (s) | Range (s) | Change vs upstream | Cached | Executed |
 | --- | ---: | ---: | ---: | ---: | ---: |"
         )?;
@@ -236,7 +239,7 @@ Runner: `{}` on `{}`. Tools built in release mode.
             )?;
         }
     }
-    Ok(md)
+    Ok(())
 }
 
 fn quote_shell_arg(word: &OsStr) -> String {

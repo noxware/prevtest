@@ -18,6 +18,6 @@ nextest arguments, an edit patch, the test binary it changes, and any other
 executables to check. Patch paths are relative to the config file. Pass runner
 options after `--`, for example `cargo run -p prevtest-bench -- --config other.toml --rounds 5`.
 
-Reports, raw timings and nextest logs go under `benchmarks/reports/`
-by default. Use `--output DIR` to choose another destination.
+Each run writes one `report.md` covering all projects under `benchmarks/reports/<run>/`.
+Each project's subdirectory holds its raw timings and logs. Use `--output DIR` to choose another destination.
 The runner keeps installed tools under `prevtest-bench/tools/` in Cargo's target directory.
