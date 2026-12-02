@@ -149,18 +149,12 @@ pub fn header(env: &Environment, suite: &Suite, rounds: usize) -> Result<String>
     let mut md = format!(
         "# prevtest wrapper benchmarks
 
-{} | {} | {} | {}
-
-Benchmark runner commit: `{}`
-
-Profiles: tools `release`, tests `test`
-
-Measured rounds: {rounds}
+{} | {} | {} | {} | rounds: {rounds}
 
 | Build | Repository | Commit |
 | --- | --- | --- |
 ",
-        env.date, env.cpu, env.system, env.rust, revision
+        env.date, env.cpu, env.system, env.rust
     );
     let workspace = Source {
         repo: "local workspace".into(),
@@ -181,7 +175,8 @@ Measured rounds: {rounds}
             suite.experimental.label.as_deref(),
             &suite.experimental.source,
         ),
-        ("prevtest under test", None, prevtest),
+        ("prevtest", None, prevtest),
+        ("benchmark runner", None, &workspace),
     ] {
         write!(md, "| {name}")?;
         if let Some(label) = label {
@@ -223,10 +218,13 @@ fn append_project(
     baseline_times.sort_by(f64::total_cmp);
     let baseline = median(&baseline_times);
     writeln!(md, "\n```sh\n{command_line}\n```")?;
-    let edited = format!("`{}` test binary changed", project.test_edit.binary_id);
+    let edited = format!(
+        "Only the `{}` test binary changed.",
+        project.test_edit.binary_id
+    );
     let shared_edit = project.shared_library_edit.as_ref().map(|edit| {
         format!(
-            "`{}` edit, {} test binaries changed including `{}`",
+            "Editing `{}` changed {} test binaries, including `{}`.",
             edit.crate_name,
             measurements.shared_edit_binaries.len(),
             edit.dependent_binary_id
@@ -234,8 +232,11 @@ fn append_project(
     });
     for (scenario, description) in [
         (Scenario::Reference, ""),
-        (Scenario::Cold, "empty cache and state"),
-        (Scenario::Hot, "populated cache and state"),
+        (Scenario::Cold, "Empty cache and state."),
+        (
+            Scenario::Hot,
+            "Cache and state from the preceding cold run.",
+        ),
         (Scenario::TestEdited, edited.as_str()),
     ]
     .into_iter()
@@ -244,11 +245,10 @@ fn append_project(
             .as_deref()
             .map(|text| (Scenario::SharedLibraryEdited, text)),
     ) {
-        write!(md, "\n### {scenario}")?;
+        writeln!(md, "\n### {scenario}")?;
         if !description.is_empty() {
-            write!(md, " ({description})")?;
+            writeln!(md, "\n{description}")?;
         }
-        writeln!(md)?;
         writeln!(
             md,
             "
