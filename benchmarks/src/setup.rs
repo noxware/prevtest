@@ -40,7 +40,6 @@ impl Executables {
 pub struct Variant<'a> {
     pub name: &'static str,
     pub nextest_executable: &'a Path,
-    pub nextest_commit: &'a str,
     pub nextest_config_file: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
     pub expect_reporting: bool,
@@ -102,35 +101,30 @@ fn variants_for_project<'a>(
     let nop_config = config_for("nop", &tools.nop)?;
     let prevtest_config = config_for("prevtest", &tools.prevtest)?;
 
-    let reference =
-        |name, nextest_executable, build: &'a NextestBuild, nextest_config_file| Variant {
-            name,
-            nextest_executable,
-            nextest_commit: &build.source.rev,
-            nextest_config_file,
-            data_dir: None,
-            expect_reporting: false,
-        };
+    let reference = |name, nextest_executable, nextest_config_file| Variant {
+        name,
+        nextest_executable,
+        nextest_config_file,
+        data_dir: None,
+        expect_reporting: false,
+    };
     let with_prevtest = |name, nextest_executable, build: &'a NextestBuild| Variant {
         name,
         nextest_executable,
-        nextest_commit: &build.source.rev,
         nextest_config_file: Some(prevtest_config.clone()),
         data_dir: Some(work_dir.join(name)),
         expect_reporting: build.wrapper_reporting,
     };
     Ok(vec![
-        reference("upstream", &tools.upstream_nextest, &suite.upstream, None),
+        reference("upstream", &tools.upstream_nextest, None),
         reference(
             "upstream + nop",
             &tools.upstream_nextest,
-            &suite.upstream,
             Some(nop_config.clone()),
         ),
         reference(
             "experimental + nop",
             &tools.experimental_nextest,
-            &suite.experimental,
             Some(nop_config),
         ),
         with_prevtest(

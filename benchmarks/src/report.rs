@@ -6,7 +6,7 @@ use crate::{
     setup::PreparedProject,
     suite::Suite,
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Serialize;
 use std::{
     ffi::OsStr,
@@ -140,33 +140,37 @@ Runner: `{}` on `{}`. Tools built in release mode.
 ",
         project.name, env.date, env.cpu, env.system, env.rust, env.runner_commit, env.branch
     );
-    for (name, source) in [
+    for (name, label, source) in [
         (
-            suite.upstream.label.as_deref().unwrap_or("upstream"),
+            "upstream",
+            suite.upstream.label.as_deref(),
             &suite.upstream.source,
         ),
         (
-            suite
-                .experimental
-                .label
-                .as_deref()
-                .unwrap_or("experimental"),
+            "experimental",
+            suite.experimental.label.as_deref(),
             &suite.experimental.source,
         ),
-        ("prevtest", &suite.prevtest.source),
-        (project.name.as_str(), &project.source),
+        ("prevtest", None, &suite.prevtest.source),
+        (project.name.as_str(), None, &project.source),
     ] {
-        writeln!(md, "| {name} | {} | `{}` |", source.repo, source.rev)?;
+        write!(md, "| {name}")?;
+        if let Some(label) = label {
+            write!(md, " ({label})")?;
+        }
+        writeln!(md, " | `{}` | `{}` |", source.repo, source.rev)?;
     }
-    writeln!(
-        md,
-        "\nEdit: `{}` (test binary `{}`).",
-        project.edit_patch.file_name().unwrap().to_string_lossy(),
-        project.changed_binary_id
-    )?;
-    for patch in &project.setup_patches {
-        writeln!(md, "Setup patch: `{}`.", patch.display())?;
-    }
+    let upstream = runs
+        .variants
+        .iter()
+        .find(|v| v.nextest_config_file.is_none())
+        .context("missing upstream command")?;
+    let cmd = runs.nextest_command(upstream, "run")?;
+    let command_line = std::iter::once(cmd.get_program())
+        .chain(cmd.get_args())
+        .map(quote_shell_arg)
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut baseline_times = samples
         .iter()
         .filter(|s| s.scenario == Scenario::Reference && s.variant == "upstream")
@@ -174,16 +178,36 @@ Runner: `{}` on `{}`. Tools built in release mode.
         .collect::<Vec<_>>();
     baseline_times.sort_by(f64::total_cmp);
     let baseline = median(&baseline_times);
-    for scenario in [
-        Scenario::Reference,
-        Scenario::Cold,
-        Scenario::Hot,
-        Scenario::Edited,
+    writeln!(
+        md,
+        "\nMeasured runs per case after warmup: {}. Times cover the full command. Wrapper variants add `--config-file`.\n\n```sh\n{command_line}\n```",
+        baseline_times.len()
+    )?;
+    let edited = format!(
+        "The cache holds results from before the edit. Only the `{}` test binary changed. The edit and rebuild happened before timing.",
+        project.changed_binary_id
+    );
+    for (scenario, description) in [
+        (
+            Scenario::Reference,
+            "Upstream nextest alone is the baseline for all percentages. The nop wrapper forwards each test and its output.",
+        ),
+        (
+            Scenario::Cold,
+            "Each run starts with empty prevtest results and file hash state.",
+        ),
+        (
+            Scenario::Hot,
+            "Each run reuses the results and file hashes from the preceding cold run.",
+        ),
+        (Scenario::Edited, edited.as_str()),
     ] {
         writeln!(
             md,
             "
 ## {scenario}
+
+{description}
 
 | Variant | Median (s) | Range (s) | Change vs upstream | Cached | Executed |
 | --- | ---: | ---: | ---: | ---: | ---: |"
@@ -212,24 +236,6 @@ Runner: `{}` on `{}`. Tools built in release mode.
             )?;
         }
     }
-    writeln!(
-        md,
-        "\n## Commands\n\nFrom the project checkout, with the selected nextest build on `PATH`.\n\n```sh",
-    )?;
-    for variant in &runs.variants {
-        let cmd = runs.nextest_command(variant, "run")?;
-        let line = std::iter::once(cmd.get_program())
-            .chain(cmd.get_args())
-            .map(quote_shell_arg)
-            .collect::<Vec<_>>()
-            .join(" ");
-        writeln!(
-            md,
-            "# {} (nextest {})\n{line}",
-            variant.name, variant.nextest_commit
-        )?;
-    }
-    writeln!(md, "```")?;
     Ok(md)
 }
 
