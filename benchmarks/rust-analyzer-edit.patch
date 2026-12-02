@@ -1,0 +1,11 @@
+--- a/crates/parser/src/tests.rs
++++ b/crates/parser/src/tests.rs
+@@ -18,7 +18,7 @@
+ fn infer_edition(file_path: &Path) -> Edition {
+     let file_content = std::fs::read_to_string(file_path).unwrap();
+     if let Some(edition) = file_content.strip_prefix("//@ edition: ") {
+-        edition[..4].parse().expect("invalid edition directive")
++        edition[..4].parse().expect("Invalid edition directive")
+     } else {
+         Edition::CURRENT
+     }
