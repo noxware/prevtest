@@ -140,7 +140,7 @@ pub fn record_project(
 }
 
 /// Starts the run report with the environment and tools shared by all projects.
-pub fn header(env: &Environment, suite: &Suite) -> Result<String> {
+pub fn header(env: &Environment, suite: &Suite, rounds: usize) -> Result<String> {
     let revision = if env.dirty {
         format!("{} (working tree modified)", env.runner_commit)
     } else {
@@ -154,6 +154,8 @@ pub fn header(env: &Environment, suite: &Suite) -> Result<String> {
 Benchmark runner commit: `{}`
 
 Profiles: tools `release`, tests `test`
+
+Measured rounds: {rounds}
 
 | Build | Repository | Commit |
 | --- | --- | --- |
@@ -220,11 +222,7 @@ fn append_project(
         .collect::<Vec<_>>();
     baseline_times.sort_by(f64::total_cmp);
     let baseline = median(&baseline_times);
-    writeln!(
-        md,
-        "\nSamples per case: {}.\n\n```sh\n{command_line}\n```",
-        baseline_times.len()
-    )?;
+    writeln!(md, "\n```sh\n{command_line}\n```")?;
     let edited = format!("`{}` test binary changed", project.test_edit.binary_id);
     let shared_edit = project.shared_library_edit.as_ref().map(|edit| {
         format!(

@@ -32,7 +32,7 @@ fn main() -> Result<()> {
     let suite = Suite::load(&args.config)?;
     let env = report::Environment::collect()?;
     let report_dir = report::create_run_dir(&args.output, &env)?;
-    let mut markdown = report::header(&env, &suite)?;
+    let mut markdown = report::header(&env, &suite, args.rounds.get())?;
     let tools = Executables::build(&suite)?;
     for project in &suite.projects {
         let project_report_dir = report_dir.join(&project.name);
