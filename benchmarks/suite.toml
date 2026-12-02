@@ -1,4 +1,5 @@
 [upstream]
+label = "base of experimental"
 repo = "https://github.com/nextest-rs/nextest"
 rev = "d225b1daf362c1ca8e5e048132618c1a81c57a28"
 
@@ -7,10 +8,6 @@ repo = "https://github.com/noxware/nextest"
 rev = "17cbd0ec5415ed0d6204f2852deba35c71ac74dc"
 label = "wrapper reporting"
 wrapper_reporting = true
-
-[prevtest]
-repo = "https://github.com/wyeworks/prevtest"
-rev = "07b467bdbcde1aec31f63eee4c05a49d6cd49f3a"
 
 [[projects]]
 name = "ripgrep"

@@ -63,7 +63,7 @@ pub struct Suite {
     pub config_dir: PathBuf,
     pub upstream: NextestBuild,
     pub experimental: NextestBuild,
-    pub prevtest: PrevtestBuild,
+    pub prevtest: Option<PrevtestBuild>,
     pub projects: Vec<Project>,
 }
 
@@ -75,7 +75,9 @@ impl Suite {
         suite.config_dir = path.parent().context("missing suite directory")?.to_owned();
         suite.upstream.source.resolve_revision()?;
         suite.experimental.source.resolve_revision()?;
-        suite.prevtest.source.resolve_revision()?;
+        if let Some(prevtest) = &mut suite.prevtest {
+            prevtest.source.resolve_revision()?;
+        }
         ensure!(!suite.projects.is_empty(), "no projects configured");
         for project in &mut suite.projects {
             project.source.resolve_revision()?;

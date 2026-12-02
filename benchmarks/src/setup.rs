@@ -31,9 +31,12 @@ impl Executables {
                 "cargo-nextest",
                 &install_dir,
             )?,
-            prevtest: install(&suite.prevtest.source, "prevtest", &install_dir)?,
-            nop: build_wrapper("prevtest-bench-nop")?,
-            nop_reporter: build_wrapper("prevtest-bench-nop-reporter")?,
+            prevtest: match &suite.prevtest {
+                Some(build) => install(&build.source, "prevtest", &install_dir)?,
+                None => build_wrapper("prevtest", "prevtest")?,
+            },
+            nop: build_wrapper("prevtest-bench", "prevtest-bench-nop")?,
+            nop_reporter: build_wrapper("prevtest-bench", "prevtest-bench-nop-reporter")?,
         })
     }
 }
@@ -212,10 +215,12 @@ fn tools_dir() -> Result<PathBuf> {
         .join(blake3::hash(compiler.as_bytes()).to_hex().as_str()))
 }
 
-fn build_wrapper(binary_name: &str) -> Result<PathBuf> {
+fn build_wrapper(package: &str, binary_name: &str) -> Result<PathBuf> {
     let artifacts = command::output(Command::new("cargo").current_dir(BENCHMARK_DIR).args([
         "build",
         "--release",
+        "--package",
+        package,
         "--locked",
         "--bin",
         binary_name,

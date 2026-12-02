@@ -4,7 +4,7 @@ use crate::{
     command,
     measure::{Measurements, Sample, Scenario},
     setup::PreparedProject,
-    suite::Suite,
+    suite::{Source, Suite},
 };
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -128,13 +128,23 @@ pub fn header(env: &Environment, suite: &Suite) -> Result<String> {
 
 {} | {} | {} | {}
 
-Runner: `{}` on `{}`. Tools built in release mode.
+Benchmark runner commit: `{}`
+
+Profiles: tools `release`, tests `test`
 
 | Build | Repository | Commit |
 | --- | --- | --- |
 ",
-        env.date, env.cpu, env.system, env.rust, env.runner_commit, env.branch
+        env.date, env.cpu, env.system, env.rust, env.runner_commit
     );
+    let workspace = Source {
+        repo: "local workspace".into(),
+        rev: env.runner_commit.clone(),
+    };
+    let prevtest = suite
+        .prevtest
+        .as_ref()
+        .map_or(&workspace, |build| &build.source);
     for (name, label, source) in [
         (
             "upstream",
@@ -146,7 +156,7 @@ Runner: `{}` on `{}`. Tools built in release mode.
             suite.experimental.label.as_deref(),
             &suite.experimental.source,
         ),
-        ("prevtest", None, &suite.prevtest.source),
+        ("prevtest under test", None, prevtest),
     ] {
         write!(md, "| {name}")?;
         if let Some(label) = label {
@@ -154,10 +164,6 @@ Runner: `{}` on `{}`. Tools built in release mode.
         }
         writeln!(md, " | `{}` | `{}` |", source.repo, source.rev)?;
     }
-    writeln!(
-        md,
-        "\nEach project's baseline is upstream nextest running its suite without a wrapper. The nop wrapper forwards each test and its output. The nop-reporter does the same and writes one JSON report per test."
-    )?;
     Ok(md)
 }
 
@@ -170,7 +176,7 @@ fn append_project(
     let project = runs.project;
     writeln!(
         md,
-        "\n## {}\n\nProject under test: `{}` at `{}`.",
+        "\n## {}\n\n`{}` at `{}`.",
         project.name, project.source.repo, project.source.rev
     )?;
     let upstream = runs
@@ -193,27 +199,22 @@ fn append_project(
     let baseline = median(&baseline_times);
     writeln!(
         md,
-        "\nMeasured runs per case after warmup: {}. Times cover the full command. Wrapper variants add `--config-file`.\n\n```sh\n{command_line}\n```",
+        "\nSamples per case: {}.\n\n```sh\n{command_line}\n```",
         baseline_times.len()
     )?;
-    let edited = format!(
-        "The cache holds results from before the edit. Only the `{}` test binary changed. The edit and rebuild happened before timing.",
-        project.test_edit.binary_id
-    );
-    let shared_edit = project.shared_library_edit.as_ref().map(|edit| format!(
-        "The same edit to shared code in `{}` is used across benchmarks. It changed {} test binaries, including `{}`. Starting with the pre-edit cache, we measure test reuse and suite time after the rebuild.",
-        edit.crate_name, measurements.shared_edit_binaries.len(), edit.dependent_binary_id
-    ));
+    let edited = format!("`{}` test binary changed", project.test_edit.binary_id);
+    let shared_edit = project.shared_library_edit.as_ref().map(|edit| {
+        format!(
+            "`{}` edit, {} test binaries changed including `{}`",
+            edit.crate_name,
+            measurements.shared_edit_binaries.len(),
+            edit.dependent_binary_id
+        )
+    });
     for (scenario, description) in [
         (Scenario::Reference, ""),
-        (
-            Scenario::Cold,
-            "Each run starts with empty prevtest results and file hash state.",
-        ),
-        (
-            Scenario::Hot,
-            "Each run reuses the results and file hashes from the preceding cold run.",
-        ),
+        (Scenario::Cold, "empty cache and state"),
+        (Scenario::Hot, "populated cache and state"),
         (Scenario::TestEdited, edited.as_str()),
     ]
     .into_iter()
@@ -222,10 +223,11 @@ fn append_project(
             .as_deref()
             .map(|text| (Scenario::SharedLibraryEdited, text)),
     ) {
-        writeln!(md, "\n### {scenario}")?;
+        write!(md, "\n### {scenario}")?;
         if !description.is_empty() {
-            writeln!(md, "\n{description}")?;
+            write!(md, " ({description})")?;
         }
+        writeln!(md)?;
         writeln!(
             md,
             "
