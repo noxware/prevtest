@@ -31,7 +31,7 @@ fn main() -> Result<()> {
     let args = Args::parse();
     let suite = Suite::load(&args.config)?;
     let env = report::Environment::collect()?;
-    let report_dir = report::create_run_dir(&args.output)?;
+    let report_dir = report::create_run_dir(&args.output, &env)?;
     let mut markdown = report::header(&env, &suite)?;
     let tools = Executables::build(&suite)?;
     for project in &suite.projects {

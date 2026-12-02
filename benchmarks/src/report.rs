@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::{
     ffi::OsStr,
     fmt::Write,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -23,6 +23,7 @@ pub struct Environment {
     cpu: String,
     rust: String,
     runner_commit: String,
+    dirty: bool,
     branch: String,
 }
 
@@ -44,16 +45,21 @@ impl Environment {
                 .trim_start_matches([' ', '\t', ':'])
                 .to_string()
         };
-        let mut runner_commit = git(&["rev-parse", "HEAD"])?;
-        if !git(&["status", "--porcelain"])?.is_empty() {
-            runner_commit.push_str(" (working tree modified)");
-        }
+        let dirty = !git(&[
+            "status",
+            "--porcelain",
+            "--",
+            ":/",
+            ":(top,exclude)benchmarks/reports",
+        ])?
+        .is_empty();
         Ok(Self {
             date: command::output(Command::new("date").args(["-u", "+%Y-%m-%d %H:%M:%S UTC"]))?,
             system: command::output(Command::new("uname").arg("-srm"))?,
             rust: command::output(Command::new("rustc").arg("-V"))?,
             cpu,
-            runner_commit,
+            runner_commit: git(&["rev-parse", "HEAD"])?,
+            dirty,
             branch: git(&["branch", "--show-current"])?,
         })
     }
@@ -78,13 +84,25 @@ fn count_range(samples: &[&Sample], count: impl Fn(&Sample) -> Option<u64>) -> S
 }
 
 /// Creates a dated directory for all project reports from this run.
-pub fn create_run_dir(output: &Path) -> Result<PathBuf> {
+pub fn create_run_dir(output: &Path, env: &Environment) -> Result<PathBuf> {
     fs::create_dir_all(output)?;
-    let stamp = command::output(Command::new("date").args(["-u", "+%Y%m%dT%H%M%SZ"]))?;
-    let out = tempfile::Builder::new()
-        .prefix(&format!("{stamp}-"))
-        .tempdir_in(output.canonicalize()?)?
-        .keep();
+    let output = output.canonicalize()?;
+    let day = &env.date[..10];
+    let os = std::env::consts::OS;
+    let dirty = if env.dirty { "-dirty" } else { "" };
+    let name = format!("{day}-{os}-{:.7}{dirty}", env.runner_commit);
+    let mut out = output.join(&name);
+    let mut suffix = 2;
+    loop {
+        match fs::create_dir(&out) {
+            Ok(()) => break,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                out = output.join(format!("{name}-{suffix}"));
+                suffix += 1;
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
     eprintln!("Benchmark results: {}", out.display());
     Ok(out)
 }
@@ -123,6 +141,11 @@ pub fn record_project(
 
 /// Starts the run report with the environment and tools shared by all projects.
 pub fn header(env: &Environment, suite: &Suite) -> Result<String> {
+    let revision = if env.dirty {
+        format!("{} (working tree modified)", env.runner_commit)
+    } else {
+        env.runner_commit.clone()
+    };
     let mut md = format!(
         "# prevtest wrapper benchmarks
 
@@ -135,11 +158,11 @@ Profiles: tools `release`, tests `test`
 | Build | Repository | Commit |
 | --- | --- | --- |
 ",
-        env.date, env.cpu, env.system, env.rust, env.runner_commit
+        env.date, env.cpu, env.system, env.rust, revision
     );
     let workspace = Source {
         repo: "local workspace".into(),
-        rev: env.runner_commit.clone(),
+        rev: revision,
     };
     let prevtest = suite
         .prevtest
