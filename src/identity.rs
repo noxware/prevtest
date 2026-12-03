@@ -17,6 +17,10 @@ use std::{
 /// before it was read, according to the filesystem's own clock, so a later write
 /// within the same timestamp tick can't leave the metadata unchanged. Problems
 /// with the local state only cost a rehash.
+#[cfg_attr(
+    feature = "timings",
+    tracing::instrument(name = "binary.identity", skip_all)
+)]
 pub fn file_hash(path: &Path, state: Option<&State>) -> Result<Digest> {
     let metadata = FileMetadata::read(path)?;
     let Some(state) = state else {

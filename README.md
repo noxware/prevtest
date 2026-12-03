@@ -56,3 +56,14 @@ cargo install --git https://github.com/noxware/nextest --branch wrapper-report -
 
 - Relative directories resolve from the workspace root.
 - **Only the cache directory is meant to be saved and restored in CI.** The state directory holds information that only applies to the machine that wrote it.
+
+## Profiling
+
+Build the wrapper with timing spans and send them to a separate log:
+
+```sh
+cargo install --path . --locked --features timings
+PREVTEST_TIMINGS_FILE="$PWD/timings.log" cargo nextest run
+```
+
+Each wrapper appends its span durations to the log. The default build compiles out the spans.

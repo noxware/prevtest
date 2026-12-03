@@ -11,10 +11,18 @@ const MIGRATIONS: &[&str] = &[include_str!("../../migrations/cache/001.sql")];
 pub struct Cache(Connection);
 
 impl Cache {
+    #[cfg_attr(
+        feature = "timings",
+        tracing::instrument(name = "cache.open", skip_all)
+    )]
     pub fn open(directory: &Path) -> Result<Self> {
         Ok(Self(super::open(directory, DATABASE_FILENAME, MIGRATIONS)?))
     }
 
+    #[cfg_attr(
+        feature = "timings",
+        tracing::instrument(name = "cache.lookup", skip_all)
+    )]
     pub fn get_result(&self, key: &CacheKey) -> Result<Option<CapturedOutput>> {
         Ok(self
             .0
@@ -31,6 +39,10 @@ impl Cache {
             .optional()?)
     }
 
+    #[cfg_attr(
+        feature = "timings",
+        tracing::instrument(name = "cache.store", skip_all)
+    )]
     pub fn put_result(
         &self,
         key: &CacheKey,
@@ -47,6 +59,10 @@ impl Cache {
         Ok(())
     }
 
+    #[cfg_attr(
+        feature = "timings",
+        tracing::instrument(name = "cache.delete", skip_all)
+    )]
     pub fn delete_result(&self, key: &CacheKey) -> Result<()> {
         self.0.execute(
             "DELETE FROM passed_test_results WHERE cache_key = ?1",

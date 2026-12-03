@@ -9,6 +9,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 
+#[cfg_attr(feature = "timings", tracing::instrument(name = "wrapper.run", skip_all, fields(binary = %invocation.binary_id, test = %invocation.test_name)))]
 pub fn run(invocation: Invocation) -> Result<i32> {
     let binary_path = invocation.working_dir.join(&invocation.executable);
     let state = State::open(&invocation.state_dir)

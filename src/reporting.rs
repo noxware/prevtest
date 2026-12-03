@@ -10,6 +10,10 @@ pub enum Outcome {
     CacheUpdateFailed,
 }
 
+#[cfg_attr(
+    feature = "timings",
+    tracing::instrument(name = "report.write", skip_all)
+)]
 pub fn write(path: Option<&Path>, outcome: Outcome) {
     let Some(path) = path else {
         return;

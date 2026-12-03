@@ -37,6 +37,10 @@ impl Hasher {
     }
 }
 
+#[cfg_attr(
+    feature = "timings",
+    tracing::instrument(name = "binary.hash", skip_all)
+)]
 pub fn hash_reader(reader: impl Read) -> io::Result<Digest> {
     Ok(Hasher::new().update_reader(reader)?.finalize())
 }

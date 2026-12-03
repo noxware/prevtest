@@ -5,12 +5,17 @@ edition = "2024"
 description = "Test caching solution for nextest"
 publish = false
 
+[features]
+timings = ["dep:tracing", "dep:tracing-subscriber"]
+
 [dependencies]
 anyhow.workspace = true
 blake3.workspace = true
 clap = { workspace = true, features = ["env"] }
 libc = "0.2"
 rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
+tracing = { version = "0.1", optional = true }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"], optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
