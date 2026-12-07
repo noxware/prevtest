@@ -10,7 +10,7 @@ const DEFAULT_STATE_DIR: &str = ".prevtest/state";
 
 #[derive(Parser)]
 #[command(version, about = "Reuse previous test results with nextest.")]
-pub struct Args {
+struct Args {
     /// Execute again and replace any cached result for this key.
     // Match nextest's boolean environment variable parsing.
     #[arg(long, env = "PREVTEST_FORCE", value_parser = BoolishValueParser::new())]
@@ -35,7 +35,9 @@ pub struct Invocation {
 }
 
 impl Invocation {
-    pub fn from_args(args: Args) -> Result<Self> {
+    #[cfg_attr(feature = "timings", tracing::instrument(name = "invocation.parse"))]
+    pub fn parse() -> Result<Self> {
+        let args = Args::parse();
         ensure!(
             env::var("NEXTEST_EXECUTION_MODE").as_deref() == Ok("process-per-test"),
             "prevtest must be configured as a nextest run wrapper"

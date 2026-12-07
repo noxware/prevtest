@@ -26,6 +26,10 @@ pub struct State {
 }
 
 impl State {
+    #[cfg_attr(
+        feature = "timings",
+        tracing::instrument(name = "state.open", skip_all)
+    )]
     pub fn open(directory: &Path) -> Result<Self> {
         Ok(Self {
             db: super::open(directory, DATABASE_FILENAME, MIGRATIONS)?,
@@ -36,6 +40,10 @@ impl State {
     /// Writes to the clock file, so its timestamps show the current time of the
     /// filesystem holding the state, and returns its metadata. Concurrent writers
     /// only move that time forward. The clock must be a regular file.
+    #[cfg_attr(
+        feature = "timings",
+        tracing::instrument(name = "state.touch_clock", skip_all)
+    )]
     pub fn touch_clock(&self) -> Result<fs::Metadata> {
         let file = OpenOptions::new()
             .create(true)
@@ -53,6 +61,10 @@ impl State {
     }
 
     /// Returns the hash saved for this file, if it was saved with the same stamp.
+    #[cfg_attr(
+        feature = "timings",
+        tracing::instrument(name = "state.lookup", skip_all)
+    )]
     pub fn get_file_hash(&self, path: &Path, stamp: &Digest) -> Result<Option<Digest>> {
         Ok(self
             .db
@@ -65,6 +77,10 @@ impl State {
     }
 
     /// Replaces any hash saved for this file.
+    #[cfg_attr(
+        feature = "timings",
+        tracing::instrument(name = "state.store", skip_all)
+    )]
     pub fn put_file_hash(&self, path: &Path, stamp: &Digest, hash: &Digest) -> Result<()> {
         self.db.execute(
             "INSERT INTO file_hashes (path, stamp, hash) VALUES (?1, ?2, ?3)

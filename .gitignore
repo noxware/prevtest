@@ -2,3 +2,4 @@ target/
 /benchmarks/reports/*/*
 !/benchmarks/reports/*/report.md
 /.prevtest/
+.DS_Store

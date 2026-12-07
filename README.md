@@ -56,3 +56,18 @@ cargo install --git https://github.com/noxware/nextest --branch wrapper-report -
 
 - Relative directories resolve from the workspace root.
 - **Only the cache directory is meant to be saved and restored in CI.** The state directory holds information that only applies to the machine that wrote it.
+
+## Development
+
+To profile individual wrapper operations, install prevtest with timing spans enabled:
+
+```sh
+cargo install --path . --locked --features timings
+PREVTEST_TIMINGS_FILE="$PWD/timings.json" cargo nextest run
+```
+
+Open the trace in [Perfetto](https://ui.perfetto.dev/) to see the spans for each test. Each run appends to the file.
+
+**Note:** The spans exclude wrapper startup and time spent in nextest.
+
+To see whether caching makes the suite faster, run the [benchmarks](benchmarks/README.md).

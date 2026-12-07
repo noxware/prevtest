@@ -25,6 +25,8 @@ pub fn write(path: Option<&Path>, outcome: Outcome) {
             r#"{"label":"rerun: cache update failed","category":"rerun with cache errors"}"#
         }
     };
+    #[cfg(feature = "timings")]
+    let _span = tracing::info_span!("report.write").entered();
     if let Err(error) = fs::write(path, json) {
         eprintln!("prevtest: could not write wrapper report: {error}");
     }

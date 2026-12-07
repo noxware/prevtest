@@ -5,12 +5,18 @@ edition = "2024"
 description = "Test caching solution for nextest"
 publish = false
 
+[features]
+timings = ["dep:tracing", "dep:tracing-subscriber", "dep:serde_json"]
+
 [dependencies]
 anyhow.workspace = true
 blake3.workspace = true
 clap = { workspace = true, features = ["env"] }
 libc = "0.2"
 rusqlite = { version = "0.41", default-features = false, features = ["bundled"] }
+serde_json = { version = "1", optional = true }
+tracing = { version = "0.1", optional = true }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"], optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

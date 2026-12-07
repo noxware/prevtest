@@ -9,7 +9,9 @@ use crate::{
 };
 use anyhow::{Context, Result};
 
-pub fn run(invocation: Invocation) -> Result<i32> {
+#[cfg_attr(feature = "timings", tracing::instrument(name = "wrapper.run"))]
+pub fn run() -> Result<i32> {
+    let invocation = Invocation::parse()?;
     let binary_path = invocation.working_dir.join(&invocation.executable);
     let state = State::open(&invocation.state_dir)
         .inspect_err(|error| eprintln!("prevtest: local state unavailable: {error:#}"))

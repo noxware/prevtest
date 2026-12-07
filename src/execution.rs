@@ -27,6 +27,10 @@ impl Execution {
     }
 }
 
+#[cfg_attr(
+    feature = "timings",
+    tracing::instrument(name = "test.execute", skip_all)
+)]
 pub fn run(executable: &OsStr, args: &[OsString]) -> Result<Execution> {
     let mut child = Command::new(executable)
         .args(args)
@@ -79,6 +83,10 @@ fn capture(mut reader: impl Read, mut writer: impl Write) -> io::Result<Vec<u8>>
     }
 }
 
+#[cfg_attr(
+    feature = "timings",
+    tracing::instrument(name = "test.replay", skip_all)
+)]
 pub fn replay(output: &CapturedOutput) -> Result<()> {
     let mut stdout = io::stdout().lock();
     stdout.write_all(&output.stdout)?;
