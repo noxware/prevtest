@@ -22,7 +22,7 @@ const MIGRATIONS: &[&str] = &[include_str!("../../migrations/state/001.sql")];
 
 pub struct State {
     db: Connection,
-    clock: PathBuf,
+    directory: PathBuf,
 }
 
 impl State {
@@ -33,7 +33,7 @@ impl State {
     pub fn open(directory: &Path) -> Result<Self> {
         Ok(Self {
             db: super::open(directory, DATABASE_FILENAME, MIGRATIONS)?,
-            clock: directory.join(CLOCK_FILENAME),
+            directory: directory.to_owned(),
         })
     }
 
@@ -45,19 +45,40 @@ impl State {
         tracing::instrument(name = "state.touch_clock", skip_all)
     )]
     pub fn touch_clock(&self) -> Result<fs::Metadata> {
+        let clock = self.directory.join(CLOCK_FILENAME);
         let file = OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(false)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&self.clock)?;
+            .open(&clock)?;
         ensure!(
             file.metadata()?.is_file(),
             "{} is not a regular file",
-            self.clock.display()
+            clock.display()
         );
         file.write_all_at(&[0], 0)?;
         Ok(file.metadata()?)
+    }
+
+    /// Holds an exclusive lock for this path until the returned file is dropped.
+    #[cfg_attr(
+        feature = "timings",
+        tracing::instrument(name = "state.lock_path", skip_all)
+    )]
+    pub fn lock_path(&self, path: &Path) -> Result<fs::File> {
+        let locks = self.directory.join("locks");
+        fs::create_dir_all(&locks)?;
+        let name = blake3::hash(path.as_os_str().as_bytes()).to_hex();
+        let lock = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(locks.join(name.as_str()))?;
+        ensure!(lock.metadata()?.is_file(), "expected a regular lock file");
+        lock.lock()?;
+        Ok(lock)
     }
 
     /// Returns the hash saved for this file, if it was saved with the same stamp.

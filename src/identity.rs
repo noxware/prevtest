@@ -21,31 +21,64 @@ use std::{
 pub fn file_hash(path: &Path, state: Option<&State>) -> Result<Digest> {
     let metadata = FileMetadata::read(path)?;
     let Some(state) = state else {
-        return Ok(hashing::hash_reader(File::open(path)?)?);
+        return hash_contents(path);
     };
+
     let stamp = metadata.to_stamp();
-    match state.get_file_hash(path, &stamp) {
-        Ok(Some(hash)) => return Ok(hash),
-        Ok(None) => {}
-        Err(error) => on_state_error(path, &error),
+    if let Some(hash) = saved_hash(state, path, &stamp) {
+        return Ok(hash);
     }
+
     // Read the clock before the contents. A write after the read gets a timestamp
     // no earlier than the clock, while saving requires a change strictly before
     // it, so the saved stamp can't match the rewritten file.
-    let changed_before_read = match state.touch_clock() {
-        Ok(clock) => metadata.changed_before(&FileMetadata::from(&clock)),
+    let clock = match state.touch_clock() {
+        Ok(clock) => FileMetadata::from(&clock),
         Err(error) => {
             on_state_error(path, &error);
-            false
+            return hash_contents(path);
         }
     };
-    let hash = hashing::hash_reader(File::open(path)?)?;
-    if changed_before_read {
-        state
-            .put_file_hash(path, &stamp, &hash)
-            .unwrap_or_else(|error| on_state_error(path, &error));
+    if !metadata.changed_before(&clock) {
+        return hash_contents(path);
+    }
+
+    let _lock = match state.lock_path(path) {
+        Ok(lock) => lock,
+        Err(error) => {
+            on_state_error(path, &error);
+            return hash_contents(path);
+        }
+    };
+
+    // The file or its saved hash may have changed while we waited for the lock.
+    if FileMetadata::read(path)?.to_stamp() != stamp {
+        return hash_contents(path);
+    }
+    if let Some(hash) = saved_hash(state, path, &stamp) {
+        return Ok(hash);
+    }
+
+    let hash = hash_contents(path)?;
+    if let Err(error) = state.put_file_hash(path, &stamp, &hash) {
+        on_state_error(path, &error);
     }
     Ok(hash)
+}
+
+fn hash_contents(path: &Path) -> Result<Digest> {
+    let file = File::open(path)?;
+    Ok(hashing::hash_reader(file)?)
+}
+
+fn saved_hash(state: &State, path: &Path, stamp: &Digest) -> Option<Digest> {
+    match state.get_file_hash(path, stamp) {
+        Ok(hash) => hash,
+        Err(error) => {
+            on_state_error(path, &error);
+            None
+        }
+    }
 }
 
 fn on_state_error(path: &Path, error: &anyhow::Error) {
