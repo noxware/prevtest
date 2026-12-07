@@ -282,6 +282,46 @@ mod tests {
     }
 
     #[test]
+    fn replaced_file_hash_is_not_saved_under_the_old_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("input");
+        let replacement = dir.path().join("replacement");
+        fs::write(&path, b"A").unwrap();
+        fs::write(&replacement, b"B").unwrap();
+        let original_stamp = stamp(&path);
+
+        let state_dir = dir.path().join("state");
+        let state = State::open(&state_dir).unwrap();
+        wait_for_clock(&path, &state);
+        let clock = state_dir.join("clock");
+        fs::remove_file(&clock).unwrap();
+
+        let digest = thread::scope(|scope| {
+            let lock = state.lock_path(&path).unwrap();
+            let reader = scope.spawn(|| {
+                let state = State::open(&state_dir).unwrap();
+                file_hash(&path, Some(&state)).unwrap()
+            });
+
+            // Recreating the clock means the reader already looked up A's stamp.
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !clock.try_exists().unwrap() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "reader never touched the clock"
+                );
+                thread::sleep(Duration::from_millis(1));
+            }
+            fs::rename(&replacement, &path).unwrap();
+            drop(lock);
+            reader.join().unwrap()
+        });
+
+        assert_eq!(digest, hash(b"B"));
+        assert_eq!(state.get_file_hash(&path, &original_stamp).unwrap(), None);
+    }
+
+    #[test]
     fn hashes_without_saving_when_the_clock_is_unusable() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("input");
