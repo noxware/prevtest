@@ -1,0 +1,78 @@
+name: Sandbox probe
+
+on:
+  push:
+    branches: [sandbox-probe]
+
+permissions: {}
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install bubblewrap
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y bubblewrap
+          fi
+      - name: Run bwrap as the runner user
+        run: |
+          workspace=$(mktemp -d)
+          mkdir "$workspace/pkg"
+          echo visible > "$workspace/pkg/input"
+          echo hidden > "$workspace/pkg/other"
+
+          bwrap --version
+          bwrap --ro-bind / / --tmpfs "$workspace" --dir "$workspace/pkg" \
+            --ro-bind "$workspace/pkg/input" "$workspace/pkg/input" \
+            --chmod 0111 "$workspace/pkg" --remount-ro "$workspace" \
+            --chdir "$workspace/pkg" -- python3 - "$workspace/pkg" <<'PY'
+          import os, sys
+          from pathlib import Path
+
+          assert os.getcwd() == sys.argv[1]
+          assert Path("input").read_text().strip() == "visible"
+          assert not Path(sys.argv[1], "other").exists()
+          try:
+              os.listdir(".")
+          except PermissionError:
+              print("Original cwd works. The declared file is readable and listing is denied.")
+          else:
+              raise AssertionError("could list an undeclared directory")
+          PY
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - name: Run Seatbelt from a directory of symlinks
+        run: |
+          tmp=$(mktemp -d)
+          cd "$tmp"
+          root=$(pwd -P)
+          workspace="$root/workspace"
+          mkdir "$workspace" view
+          echo visible > "$workspace/input"
+          echo hidden > "$workspace/other"
+          ln -s "$workspace/input" view/input
+          cd view
+
+          sandbox-exec -D "WS=$workspace" -D "INPUT=$workspace/input" -p '
+            (version 1)
+            (allow default)
+            (deny file-read* file-write* (subpath (param "WS")))
+            (allow file-read* (literal (param "INPUT")))
+          ' python3 - "$root/view" "$workspace" <<'PY'
+          import os, sys
+          from pathlib import Path
+
+          assert os.getcwd() == sys.argv[1]
+          assert os.listdir(".") == ["input"]
+          assert Path("input").read_text().strip() == "visible"
+          try:
+              Path(sys.argv[2], "other").read_text()
+          except PermissionError:
+              print("Temporary cwd works. The symlink is readable and the absolute undeclared path is denied.")
+          else:
+              raise AssertionError("could read an undeclared file")
+          PY
