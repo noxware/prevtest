@@ -42,7 +42,12 @@ jobs:
               raise AssertionError("could list an undeclared directory")
           PY
 
-  macos:
+  macos-control:
+    runs-on: macos-latest
+    steps:
+      - run: uname -m
+
+  macos-seatbelt:
     runs-on: macos-latest
     steps:
       - name: Run Seatbelt from a directory of symlinks
