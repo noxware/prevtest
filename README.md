@@ -8,7 +8,7 @@ Work in progress.
 
 The main proposal is described in the [high-level design document](docs/high-level-design.md).
 
-So far, prevtest implements only the first increment (binary-based caching).
+prevtest caches test results by test binary and declared inputs.
 
 ## Installation
 
@@ -45,6 +45,26 @@ cargo nextest run
 ```sh
 cargo install --git https://github.com/noxware/nextest --branch wrapper-report --locked cargo-nextest
 ```
+
+## Declared inputs
+
+In `prevtest.toml` at the workspace root, list the inputs a test reads:
+
+```toml
+[[profile.default.overrides]]
+filter = 'package(=my-crate) and test(=tests::loads_defaults)'
+files = ["fixtures/defaults.json", "shared/testdata", { bin = "helper" }]
+```
+
+Paths are workspace-relative. Directories include nested filenames and file
+contents. `{ bin = "helper" }` refers to the Cargo executable that nextest
+provides as `NEXTEST_BIN_EXE_helper` to integration tests and benchmarks.
+If an input cannot be read, prevtest executes the test without caching it.
+
+Use nextest's filter operators and name matchers with `package()`, `binary_id()`,
+`test()`, `all()` and `none()`. The first matching override with `files` in
+the active profile wins, followed by overrides in `default`. If none match,
+prevtest uses the profile's `files` list or inherits it from `default`.
 
 ## Options
 

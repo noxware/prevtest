@@ -24,6 +24,7 @@ struct Args {
 pub struct Invocation {
     pub executable: OsString,
     pub args: Vec<OsString>,
+    pub profile: String,
     pub binary_id: String,
     pub test_name: String,
     pub workspace: PathBuf,
@@ -57,6 +58,7 @@ impl Invocation {
         Ok(Self {
             executable: command.next().context("test executable is missing")?,
             args: command.collect(),
+            profile: env::var("NEXTEST_PROFILE").context("NEXTEST_PROFILE is missing")?,
             binary_id: env::var("NEXTEST_BINARY_ID").context("NEXTEST_BINARY_ID is missing")?,
             test_name: env::var("NEXTEST_TEST_NAME").context("NEXTEST_TEST_NAME is missing")?,
             workspace,

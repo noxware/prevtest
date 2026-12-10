@@ -1,4 +1,3 @@
-#[cfg(test)]
 mod tests {
     use std::{fs, io::Write};
 
@@ -12,7 +11,12 @@ mod tests {
     #[test]
     fn reads_number() {
         record_execution("reads_number");
-        let text = fs::read_to_string("number.txt").unwrap();
+        let output =
+            std::process::Command::new(std::env::var_os("CARGO_BIN_EXE_example-tests").unwrap())
+                .output()
+                .unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
         let number: u32 = text.trim().parse().unwrap();
         println!("number: {number}");
         eprintln!("checking number");

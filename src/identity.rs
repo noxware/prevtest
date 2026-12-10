@@ -160,6 +160,7 @@ pub struct CacheKey(pub [u8; 32]);
 impl CacheKey {
     pub fn new(
         binary_hash: &Digest,
+        inputs: Option<&Digest>,
         binary_id: &str,
         test_name: &str,
         working_dir: &Path,
@@ -167,19 +168,18 @@ impl CacheKey {
         args: &[OsString],
     ) -> Self {
         let mut hasher = Hasher::new();
-        let mut field = |bytes: &[u8]| {
-            hasher
-                .update(&(bytes.len() as u64).to_le_bytes())
-                .update(bytes);
-        };
-        field(&1_u16.to_le_bytes());
-        field(binary_hash.as_bytes());
-        field(binary_id.as_bytes());
-        field(test_name.as_bytes());
+        if let Some(inputs) = inputs {
+            hasher.field(&2_u16.to_le_bytes()).field(inputs.as_bytes());
+        } else {
+            hasher.field(&1_u16.to_le_bytes());
+        }
+        hasher.field(binary_hash.as_bytes());
+        hasher.field(binary_id.as_bytes());
+        hasher.field(test_name.as_bytes());
         let cwd = working_dir.strip_prefix(workspace).unwrap_or(working_dir);
-        field(cwd.as_os_str().as_bytes());
+        hasher.field(cwd.as_os_str().as_bytes());
         for arg in args {
-            field(arg.as_bytes());
+            hasher.field(arg.as_bytes());
         }
         Self(*hasher.finalize().as_bytes())
     }
@@ -347,6 +347,7 @@ mod tests {
         let key = |contents: &[u8], id, name, cwd| {
             CacheKey::new(
                 &hash(contents),
+                None,
                 id,
                 name,
                 Path::new(cwd),
@@ -371,6 +372,7 @@ mod tests {
             let args: Vec<_> = args.iter().map(OsString::from).collect();
             CacheKey::new(
                 &binary_hash,
+                None,
                 "binary",
                 "test",
                 Path::new("/workspace"),

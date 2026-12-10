@@ -5,10 +5,13 @@ fn cache_lifecycle() {
     let project = tempfile::tempdir().unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project");
     fs::create_dir(project.path().join("src")).unwrap();
+    fs::create_dir(project.path().join("tests")).unwrap();
     for file in [
         "Cargo.toml",
         "Cargo.lock",
-        "src/lib.rs",
+        "prevtest.toml",
+        "src/main.rs",
+        "tests/inputs.rs",
         "greeting.txt",
         "number.txt",
     ] {
@@ -49,21 +52,32 @@ fn cache_lifecycle() {
     check_run(&mut cmd, &executions, true, 1, 1);
     check_run(&mut cmd, &executions, true, 1, 1);
 
-    // Force both tests, with one failure.
+    // Editing a declared input reruns only its consumer.
     fs::write(&greeting, "goodbye\n").unwrap();
-    cmd.env("PREVTEST_FORCE", "1");
-    check_run(&mut cmd, &executions, false, 2, 2);
+    check_run(&mut cmd, &executions, false, 2, 1);
 
-    // Rerun the failed test and reuse the other.
-    fs::write(&greeting, "hello\n").unwrap();
+    // Force bypasses both the miss and the hit.
+    cmd.env("PREVTEST_FORCE", "1");
+    check_run(&mut cmd, &executions, false, 3, 2);
     cmd.env_remove("PREVTEST_FORCE");
-    check_run(&mut cmd, &executions, true, 3, 2);
+
+    // Losing an input cannot replay its old success. Restoring it can.
+    fs::remove_file(&greeting).unwrap();
+    check_run(&mut cmd, &executions, false, 4, 2);
+    fs::write(&greeting, "hello\n").unwrap();
+    check_run(&mut cmd, &executions, true, 4, 2);
+
+    // Changing only the helper executable invalidates its consumer.
+    let helper = project.path().join("src/main.rs");
+    let code = fs::read_to_string(&helper).unwrap();
+    fs::write(&helper, code.replace("print!", "println!")).unwrap();
+    check_run(&mut cmd, &executions, true, 4, 3);
 
     // A changed assertion rebuilds the binary and invalidates both cached results.
-    let source = project.path().join("src/lib.rs");
+    let source = project.path().join("tests/inputs.rs");
     let code = fs::read_to_string(&source).unwrap();
     fs::write(&source, code.replace("\"hello\"", "\"goodbye\"")).unwrap();
-    check_run(&mut cmd, &executions, false, 4, 3);
+    check_run(&mut cmd, &executions, false, 5, 4);
 }
 
 #[track_caller]

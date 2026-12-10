@@ -1,6 +1,8 @@
+mod config;
 mod execution;
 mod hashing;
 mod identity;
+mod inputs;
 mod invocation;
 mod reporting;
 mod runner;

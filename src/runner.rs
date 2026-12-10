@@ -1,36 +1,31 @@
 //! Coordinates the test caching workflow.
 
 use crate::{
+    config,
     execution::{self, CapturedOutput},
     identity::{self, CacheKey},
+    inputs,
     invocation::Invocation,
     reporting::{self, Outcome},
     storage::{Cache, State},
 };
 use anyhow::{Context, Result};
+use std::{collections::BTreeSet, path::Path};
 
 #[cfg_attr(feature = "timings", tracing::instrument(name = "wrapper.run"))]
 pub fn run() -> Result<i32> {
     let invocation = Invocation::parse()?;
     let binary_path = invocation.working_dir.join(&invocation.executable);
-    let state = State::open(&invocation.state_dir)
-        .inspect_err(|error| eprintln!("prevtest: local state unavailable: {error:#}"))
-        .ok();
-    let binary_hash = identity::file_hash(&binary_path, state.as_ref());
-    // Release the state before running the test, which may take a while.
-    drop(state);
-    let binary_hash = match binary_hash {
-        Ok(hash) => hash,
-        Err(error) => return on_cache_unavailable(&invocation, error),
-    };
-    let key = CacheKey::new(
-        &binary_hash,
+    let declarations = config::declared_inputs(
+        &invocation.workspace,
+        &invocation.profile,
         &invocation.binary_id,
         &invocation.test_name,
-        &invocation.working_dir,
-        &invocation.workspace,
-        &invocation.args,
-    );
+    )?;
+    let key = match cache_key(&invocation, &binary_path, &declarations) {
+        Ok(key) => key,
+        Err(error) => return on_cache_unavailable(&invocation, error),
+    };
     let cache = match Cache::open(&invocation.cache_dir) {
         Ok(cache) => cache,
         Err(error) => return on_cache_unavailable(&invocation, error),
@@ -51,6 +46,27 @@ pub fn run() -> Result<i32> {
             on_cache_unavailable(&invocation, error)
         }
     }
+}
+
+fn cache_key(
+    invocation: &Invocation,
+    binary_path: &Path,
+    declarations: &BTreeSet<inputs::Input>,
+) -> Result<CacheKey> {
+    let state = State::open(&invocation.state_dir)
+        .inspect_err(|error| eprintln!("prevtest: local state unavailable: {error:#}"))
+        .ok();
+    let binary_hash = identity::file_hash(binary_path, state.as_ref())?;
+    let inputs = inputs::fingerprint(declarations, &invocation.workspace, state.as_ref())?;
+    Ok(CacheKey::new(
+        &binary_hash,
+        inputs.as_ref(),
+        &invocation.binary_id,
+        &invocation.test_name,
+        &invocation.working_dir,
+        &invocation.workspace,
+        &invocation.args,
+    ))
 }
 
 fn on_force(invocation: &Invocation, cache: &Cache, key: &CacheKey) -> Result<i32> {

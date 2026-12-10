@@ -27,6 +27,12 @@ impl Hasher {
         self
     }
 
+    /// Hash a length-prefixed field so adjacent values keep their boundaries.
+    pub fn field(&mut self, bytes: &[u8]) -> &mut Self {
+        self.update(&(bytes.len() as u64).to_le_bytes())
+            .update(bytes)
+    }
+
     pub fn update_reader(&mut self, reader: impl Read) -> io::Result<&mut Self> {
         self.0.update_reader(reader)?;
         Ok(self)
