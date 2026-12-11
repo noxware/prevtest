@@ -40,9 +40,9 @@ pub fn fingerprint(
                 let digest = hash_tree(workspace, Path::new(name), state)
                     .with_context(|| format!("reading declared input {name}"))?;
                 hasher
-                    .field(b"path")
-                    .field(name.as_bytes())
-                    .field(digest.as_bytes());
+                    .update_field(b"path")
+                    .update_field(name.as_bytes())
+                    .update_field(digest.as_bytes());
             }
             Input::Binary { bin } => {
                 ensure!(
@@ -54,9 +54,9 @@ pub fn fingerprint(
                     .with_context(|| format!("declared binary {bin}: {var} is missing"))?;
                 let digest = file_hash(Path::new(&path), state)?;
                 hasher
-                    .field(b"bin")
-                    .field(bin.as_bytes())
-                    .field(digest.as_bytes());
+                    .update_field(b"bin")
+                    .update_field(bin.as_bytes())
+                    .update_field(digest.as_bytes());
             }
         }
     }
@@ -77,16 +77,18 @@ fn hash_tree(workspace: &Path, name: &Path, state: Option<&State>) -> Result<Dig
     {
         let entry = entry?;
         let path = entry.path();
-        hasher.field(path.strip_prefix(&root)?.as_os_str().as_bytes());
+        hasher.update_field(path.strip_prefix(&root)?.as_os_str().as_bytes());
         if entry.path_is_symlink() {
             let target = path.canonicalize()?;
             let relative = target
                 .strip_prefix(workspace)
                 .context("symlink resolves outside the workspace")?;
-            hasher.field(b"link").field(relative.as_os_str().as_bytes());
+            hasher
+                .update_field(b"link")
+                .update_field(relative.as_os_str().as_bytes());
         }
         if entry.file_type().is_dir() {
-            hasher.field(b"directory");
+            hasher.update_field(b"directory");
         } else {
             ensure!(
                 entry.file_type().is_file(),
@@ -94,8 +96,8 @@ fn hash_tree(workspace: &Path, name: &Path, state: Option<&State>) -> Result<Dig
                 path.display()
             );
             hasher
-                .field(b"file")
-                .field(file_hash(path, state)?.as_bytes());
+                .update_field(b"file")
+                .update_field(file_hash(path, state)?.as_bytes());
         }
     }
     Ok(hasher.finalize())
@@ -107,7 +109,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn directory_digest_tracks_the_tree_across_checkouts() {
+    fn directory_digest_tracks_relative_paths_and_file_contents() {
         let project = tempfile::tempdir().unwrap();
         let inputs = BTreeSet::from([Input::Path("fixtures".into())]);
         let root = project.path().canonicalize().unwrap();

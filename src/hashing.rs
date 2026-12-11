@@ -28,7 +28,7 @@ impl Hasher {
     }
 
     /// Hash a length-prefixed field so adjacent values keep their boundaries.
-    pub fn field(&mut self, bytes: &[u8]) -> &mut Self {
+    pub fn update_field(&mut self, bytes: &[u8]) -> &mut Self {
         self.update(&(bytes.len() as u64).to_le_bytes())
             .update(bytes)
     }

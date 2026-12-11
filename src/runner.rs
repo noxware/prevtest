@@ -32,6 +32,7 @@ pub fn run() -> Result<i32> {
             )
         })?;
     let binary_hash = identity::file_hash(&binary_path, state.as_ref());
+    // Release the state connection before running the test, which may take a while.
     drop(state);
     let binary_hash = match binary_hash {
         Ok(hash) => hash,

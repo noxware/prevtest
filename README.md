@@ -66,7 +66,7 @@ files = ["fixtures/defaults.json"]
 - Filters use a subset of nextest filtersets: `package()`, `binary_id()`, `test()`, `all()` and `none()`, with nextest's operators and name matchers. Other predicates are rejected.
 
 Profiles fall back directly to `default`. Custom `inherits` chains are unsupported.
-For example, if you define a nextest profile named `ci` and run with `--profile ci`,
+For example, if you define a nextest profile named `ci` and run `cargo nextest run --profile ci`,
 prevtest takes the first applicable `files` list in this order:
 
 1. A matching `[[profile.ci.overrides]]`, in declaration order.

@@ -154,6 +154,9 @@ impl From<&Metadata> for FileMetadata {
     }
 }
 
+/// Bump only if previously cached results can be wrong for the same inputs.
+const CACHE_KEY_VERSION: u16 = 1;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct CacheKey(pub [u8; 32]);
 
@@ -168,18 +171,19 @@ impl CacheKey {
         args: &[OsString],
     ) -> Self {
         let mut hasher = Hasher::new();
+        hasher.update_field(&CACHE_KEY_VERSION.to_le_bytes());
         if let Some(inputs) = inputs {
-            hasher.field(&2_u16.to_le_bytes()).field(inputs.as_bytes());
-        } else {
-            hasher.field(&1_u16.to_le_bytes());
+            hasher
+                .update_field(b"inputs")
+                .update_field(inputs.as_bytes());
         }
-        hasher.field(binary_hash.as_bytes());
-        hasher.field(binary_id.as_bytes());
-        hasher.field(test_name.as_bytes());
+        hasher.update_field(binary_hash.as_bytes());
+        hasher.update_field(binary_id.as_bytes());
+        hasher.update_field(test_name.as_bytes());
         let cwd = working_dir.strip_prefix(workspace).unwrap_or(working_dir);
-        hasher.field(cwd.as_os_str().as_bytes());
+        hasher.update_field(cwd.as_os_str().as_bytes());
         for arg in args {
-            hasher.field(arg.as_bytes());
+            hasher.update_field(arg.as_bytes());
         }
         Self(*hasher.finalize().as_bytes())
     }
