@@ -1,6 +1,6 @@
 //! Selects the test's declared inputs from workspace-root prevtest.toml.
 
-use crate::inputs::Input;
+use crate::inputs::DeclaredInput;
 use anyhow::{Context, Result, anyhow, bail};
 use nextest_filtering::{ParsedExpr, ParsedLeaf};
 use serde::Deserialize;
@@ -9,8 +9,6 @@ use std::{
     fs, io,
     path::Path,
 };
-
-type Files = BTreeSet<Input>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,7 +20,7 @@ struct Config {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Profile {
-    files: Option<Files>,
+    files: Option<BTreeSet<DeclaredInput>>,
     #[serde(default)]
     overrides: Vec<Override>,
 }
@@ -31,7 +29,7 @@ struct Profile {
 #[serde(deny_unknown_fields)]
 struct Override {
     filter: String,
-    files: Option<Files>,
+    files: Option<BTreeSet<DeclaredInput>>,
 }
 
 /// Loads and resolves declarations before looking up a cached result.
@@ -40,11 +38,11 @@ pub fn declared_inputs(
     profile: &str,
     binary_id: &str,
     test_name: &str,
-) -> Result<Files> {
+) -> Result<BTreeSet<DeclaredInput>> {
     let path = workspace.join("prevtest.toml");
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Files::new()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
         Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
     };
     resolve(&text, profile, binary_id, test_name)
@@ -55,7 +53,12 @@ pub fn declared_inputs(
     feature = "timings",
     tracing::instrument(name = "inputs.resolve", skip_all)
 )]
-fn resolve(text: &str, profile: &str, binary_id: &str, test_name: &str) -> Result<Files> {
+fn resolve(
+    text: &str,
+    profile: &str,
+    binary_id: &str,
+    test_name: &str,
+) -> Result<BTreeSet<DeclaredInput>> {
     let config: Config = toml::from_str(text)?;
     let mut overrides = BTreeMap::new();
     for (name, settings) in &config.profile {
@@ -125,8 +128,8 @@ mod tests {
         "#;
         let files = |test| resolve(text, "ci", "my-crate::integration", test).unwrap();
         assert!(files("parser::fast").is_empty());
-        assert!(files("parser::slow").contains(&Input::Path("inherited".into())));
-        assert!(files("other").contains(&Input::Path("later".into())));
+        assert!(files("parser::slow").contains(&DeclaredInput::Path("inherited".into())));
+        assert!(files("other").contains(&DeclaredInput::Path("later".into())));
     }
 
     #[test]

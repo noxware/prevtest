@@ -11,7 +11,7 @@ use std::{collections::BTreeSet, env, os::unix::ffi::OsStrExt, path::Path};
 
 #[derive(Clone, Debug, Ord, PartialOrd, PartialEq, Eq, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
-pub enum Input {
+pub enum DeclaredInput {
     Path(String),
     Binary { bin: String },
 }
@@ -22,7 +22,7 @@ pub enum Input {
     tracing::instrument(name = "inputs.hash", skip_all)
 )]
 pub fn fingerprint(
-    inputs: &BTreeSet<Input>,
+    inputs: &BTreeSet<DeclaredInput>,
     workspace: &Path,
     state: Option<&State>,
 ) -> Result<Option<Digest>> {
@@ -32,7 +32,7 @@ pub fn fingerprint(
     let mut hasher = Hasher::new();
     for input in inputs {
         match input {
-            Input::Path(name) => {
+            DeclaredInput::Path(name) => {
                 ensure!(
                     !name.is_empty() && Path::new(name).is_relative(),
                     "expected a workspace-relative input: {name:?}"
@@ -44,7 +44,7 @@ pub fn fingerprint(
                     .update_field(name.as_bytes())
                     .update_field(digest.as_bytes());
             }
-            Input::Binary { bin } => {
+            DeclaredInput::Binary { bin } => {
                 ensure!(
                     !bin.is_empty() && !bin.contains(['=', '\0', '/']),
                     "invalid Cargo target name: {bin:?}"
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn directory_digest_tracks_relative_paths_and_file_contents() {
         let project = tempfile::tempdir().unwrap();
-        let inputs = BTreeSet::from([Input::Path("fixtures".into())]);
+        let inputs = BTreeSet::from([DeclaredInput::Path("fixtures".into())]);
         let root = project.path().canonicalize().unwrap();
         let original = root.join("original");
         let relocated = root.join("relocated");
