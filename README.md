@@ -46,25 +46,33 @@ cargo nextest run
 cargo install --git https://github.com/noxware/nextest --branch wrapper-report --locked cargo-nextest
 ```
 
-## Declared inputs
+## Declaring test dependencies
 
-In `prevtest.toml` at the workspace root, list the inputs a test reads:
+A test can read a fixture at runtime. Editing that fixture leaves the test binary
+unchanged, so prevtest could reuse a stale result. Declare the fixture in
+`prevtest.toml` at the workspace root so its contents count toward the test's
+cache key.
 
 ```toml
 [[profile.default.overrides]]
 filter = 'package(=my-crate) and test(=tests::loads_defaults)'
-files = ["fixtures/defaults.json", "shared/testdata", { bin = "helper" }]
+files = ["fixtures/defaults.json"]
 ```
 
-Paths are workspace-relative. Directories include nested filenames and file
-contents. `{ bin = "helper" }` refers to the Cargo executable that nextest
-provides as `NEXTEST_BIN_EXE_helper` to integration tests and benchmarks.
-If an input cannot be read, prevtest executes the test without caching it.
+- Paths are relative to the workspace root.
+- If a path is a directory, prevtest tracks file names and contents recursively.
+- For a Cargo binary target named `helper`, use `files = [{ bin = "helper" }]`. Nextest supplies its path in `NEXTEST_BIN_EXE_helper` for integration tests and benchmarks.
+- If a declared input is missing or unreadable, prevtest reports it and fails before launching the test.
+- Filters use a subset of nextest filtersets: `package()`, `binary_id()`, `test()`, `all()` and `none()`, with nextest's operators and name matchers. Other predicates are rejected.
 
-Use nextest's filter operators and name matchers with `package()`, `binary_id()`,
-`test()`, `all()` and `none()`. The first matching override with `files` in
-the active profile wins, followed by overrides in `default`. If none match,
-prevtest uses the profile's `files` list or inherits it from `default`.
+Profiles fall back directly to `default`. Custom `inherits` chains are unsupported.
+For example, if you define a nextest profile named `ci` and run with `--profile ci`,
+prevtest takes the first applicable `files` list in this order:
+
+1. A matching `[[profile.ci.overrides]]`, in declaration order.
+2. A matching `[[profile.default.overrides]]`, in declaration order.
+3. `[profile.ci]`'s `files`.
+4. `[profile.default]`'s `files`.
 
 ## Options
 

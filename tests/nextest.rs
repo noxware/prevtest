@@ -61,23 +61,24 @@ fn cache_lifecycle() {
     check_run(&mut cmd, &executions, false, 3, 2);
     cmd.env_remove("PREVTEST_FORCE");
 
-    // Losing an input cannot replay its old success. Restoring it can.
+    // A missing input fails the wrapper before it launches the test.
     fs::remove_file(&greeting).unwrap();
-    check_run(&mut cmd, &executions, false, 4, 2);
+    let log = check_run(&mut cmd, &executions, false, 3, 2);
+    assert!(log.contains("reading declared input greeting.txt"), "{log}");
     fs::write(&greeting, "hello\n").unwrap();
-    check_run(&mut cmd, &executions, true, 4, 2);
+    check_run(&mut cmd, &executions, true, 3, 2);
 
     // Changing only the helper executable invalidates its consumer.
     let helper = project.path().join("src/main.rs");
     let code = fs::read_to_string(&helper).unwrap();
     fs::write(&helper, code.replace("print!", "println!")).unwrap();
-    check_run(&mut cmd, &executions, true, 4, 3);
+    check_run(&mut cmd, &executions, true, 3, 3);
 
     // A changed assertion rebuilds the binary and invalidates both cached results.
     let source = project.path().join("tests/inputs.rs");
     let code = fs::read_to_string(&source).unwrap();
     fs::write(&source, code.replace("\"hello\"", "\"goodbye\"")).unwrap();
-    check_run(&mut cmd, &executions, false, 5, 4);
+    check_run(&mut cmd, &executions, false, 4, 4);
 }
 
 #[track_caller]
@@ -87,7 +88,7 @@ fn check_run(
     success: bool,
     greeting_runs: usize,
     number_runs: usize,
-) {
+) -> String {
     let output = cmd.output().unwrap();
     let log = format!(
         "{}{}",
@@ -105,4 +106,5 @@ fn check_run(
         let actual = executions.lines().filter(|line| *line == name).count();
         assert_eq!(actual, expected, "executions of {name}: {log}");
     }
+    log
 }

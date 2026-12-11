@@ -10,7 +10,6 @@ use crate::{
     storage::{Cache, State},
 };
 use anyhow::{Context, Result};
-use std::{collections::BTreeSet, path::Path};
 
 #[cfg_attr(feature = "timings", tracing::instrument(name = "wrapper.run"))]
 pub fn run() -> Result<i32> {
@@ -22,10 +21,31 @@ pub fn run() -> Result<i32> {
         &invocation.binary_id,
         &invocation.test_name,
     )?;
-    let key = match cache_key(&invocation, &binary_path, &declarations) {
-        Ok(key) => key,
+    let state = State::open(&invocation.state_dir)
+        .inspect_err(|error| eprintln!("prevtest: local state unavailable: {error:#}"))
+        .ok();
+    let inputs = inputs::fingerprint(&declarations, &invocation.workspace, state.as_ref())
+        .with_context(|| {
+            format!(
+                "declared inputs for {} {}",
+                invocation.binary_id, invocation.test_name
+            )
+        })?;
+    let binary_hash = identity::file_hash(&binary_path, state.as_ref());
+    drop(state);
+    let binary_hash = match binary_hash {
+        Ok(hash) => hash,
         Err(error) => return on_cache_unavailable(&invocation, error),
     };
+    let key = CacheKey::new(
+        &binary_hash,
+        inputs.as_ref(),
+        &invocation.binary_id,
+        &invocation.test_name,
+        &invocation.working_dir,
+        &invocation.workspace,
+        &invocation.args,
+    );
     let cache = match Cache::open(&invocation.cache_dir) {
         Ok(cache) => cache,
         Err(error) => return on_cache_unavailable(&invocation, error),
@@ -46,27 +66,6 @@ pub fn run() -> Result<i32> {
             on_cache_unavailable(&invocation, error)
         }
     }
-}
-
-fn cache_key(
-    invocation: &Invocation,
-    binary_path: &Path,
-    declarations: &BTreeSet<inputs::Input>,
-) -> Result<CacheKey> {
-    let state = State::open(&invocation.state_dir)
-        .inspect_err(|error| eprintln!("prevtest: local state unavailable: {error:#}"))
-        .ok();
-    let binary_hash = identity::file_hash(binary_path, state.as_ref())?;
-    let inputs = inputs::fingerprint(declarations, &invocation.workspace, state.as_ref())?;
-    Ok(CacheKey::new(
-        &binary_hash,
-        inputs.as_ref(),
-        &invocation.binary_id,
-        &invocation.test_name,
-        &invocation.working_dir,
-        &invocation.workspace,
-        &invocation.args,
-    ))
 }
 
 fn on_force(invocation: &Invocation, cache: &Cache, key: &CacheKey) -> Result<i32> {
