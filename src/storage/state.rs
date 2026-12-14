@@ -4,7 +4,7 @@
 //! Each wrapper run is a separate, stateless process, so runs use this to share
 //! what they learn, such as file hashes.
 
-use crate::hashing::Digest;
+use crate::{hashing::Digest, identity::FileStamp};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
@@ -86,7 +86,7 @@ impl State {
         feature = "timings",
         tracing::instrument(name = "state.lookup", skip_all)
     )]
-    pub fn get_file_hash(&self, path: &Path, stamp: &Digest) -> Result<Option<Digest>> {
+    pub fn get_file_hash(&self, path: &Path, stamp: &FileStamp) -> Result<Option<Digest>> {
         Ok(self
             .db
             .query_row(
@@ -102,7 +102,7 @@ impl State {
         feature = "timings",
         tracing::instrument(name = "state.store", skip_all)
     )]
-    pub fn put_file_hash(&self, path: &Path, stamp: &Digest, hash: &Digest) -> Result<()> {
+    pub fn put_file_hash(&self, path: &Path, stamp: &FileStamp, hash: &Digest) -> Result<()> {
         self.db.execute(
             "INSERT INTO file_hashes (path, stamp, hash) VALUES (?1, ?2, ?3)
              ON CONFLICT(path) DO UPDATE SET stamp = excluded.stamp, hash = excluded.hash",
@@ -127,7 +127,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let state = State::open(directory.path()).unwrap();
         let path = Path::new("/workspace/binary");
-        let (first, second) = (Digest::from_bytes([1; 32]), Digest::from_bytes([2; 32]));
+        let first = FileStamp::new(hash(b"first"));
+        let second = FileStamp::new(hash(b"second"));
         assert_eq!(state.get_file_hash(path, &first).unwrap(), None);
 
         state.put_file_hash(path, &first, &hash(b"one")).unwrap();

@@ -21,12 +21,52 @@ struct Args {
     command: Vec<OsString>,
 }
 
+pub struct ProfileName(String);
+
+impl ProfileName {
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+pub struct BinaryId(String);
+
+impl BinaryId {
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+pub struct TestName(String);
+
+impl TestName {
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+pub struct TestId {
+    pub binary_id: BinaryId,
+    pub test_name: TestName,
+}
+
 pub struct Invocation {
     pub executable: OsString,
     pub args: Vec<OsString>,
-    pub profile: String,
-    pub binary_id: String,
-    pub test_name: String,
+    pub profile: ProfileName,
+    pub test: TestId,
     pub workspace: PathBuf,
     pub working_dir: PathBuf,
     pub cache_dir: PathBuf,
@@ -58,9 +98,17 @@ impl Invocation {
         Ok(Self {
             executable: command.next().context("test executable is missing")?,
             args: command.collect(),
-            profile: env::var("NEXTEST_PROFILE").context("NEXTEST_PROFILE is missing")?,
-            binary_id: env::var("NEXTEST_BINARY_ID").context("NEXTEST_BINARY_ID is missing")?,
-            test_name: env::var("NEXTEST_TEST_NAME").context("NEXTEST_TEST_NAME is missing")?,
+            profile: ProfileName::new(
+                env::var("NEXTEST_PROFILE").context("NEXTEST_PROFILE is missing")?,
+            ),
+            test: TestId {
+                binary_id: BinaryId::new(
+                    env::var("NEXTEST_BINARY_ID").context("NEXTEST_BINARY_ID is missing")?,
+                ),
+                test_name: TestName::new(
+                    env::var("NEXTEST_TEST_NAME").context("NEXTEST_TEST_NAME is missing")?,
+                ),
+            },
             workspace,
             working_dir: env::current_dir()?,
             cache_dir,

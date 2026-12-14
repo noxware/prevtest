@@ -2,6 +2,7 @@
 
 use crate::{
     hashing::{self, Digest, Hasher},
+    invocation::TestId,
     storage::State,
 };
 use anyhow::{Context, Result, ensure};
@@ -71,7 +72,7 @@ fn hash_contents(path: &Path) -> Result<Digest> {
     Ok(hashing::hash_reader(file)?)
 }
 
-fn saved_hash(state: &State, path: &Path, stamp: &Digest) -> Option<Digest> {
+fn saved_hash(state: &State, path: &Path, stamp: &FileStamp) -> Option<Digest> {
     match state.get_file_hash(path, stamp) {
         Ok(hash) => hash,
         Err(error) => {
@@ -124,7 +125,7 @@ impl FileMetadata {
 
     /// Digest of the metadata, telling whether a hash saved for the file still
     /// applies.
-    fn to_stamp(&self) -> Digest {
+    fn to_stamp(&self) -> FileStamp {
         let mut hasher = Hasher::new();
         for value in [self.dev, self.ino, self.size] {
             hasher.update(&value.to_le_bytes());
@@ -135,7 +136,20 @@ impl FileMetadata {
         for value in [self.mtime.0, self.mtime.1, self.ctime.0, self.ctime.1] {
             hasher.update(&value.to_le_bytes());
         }
-        hasher.finalize()
+        FileStamp::new(hasher.finalize())
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct FileStamp(Digest);
+
+impl FileStamp {
+    pub fn new(digest: Digest) -> Self {
+        Self(digest)
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        self.0.as_bytes()
     }
 }
 
@@ -158,31 +172,39 @@ impl From<&Metadata> for FileMetadata {
 const CACHE_KEY_VERSION: u16 = 1;
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct CacheKey(pub [u8; 32]);
+pub struct CacheKey([u8; 32]);
+
+pub struct CacheKeyParts<'a> {
+    pub test: &'a TestId,
+    pub binary_hash: &'a Digest,
+    pub declared_inputs_hash: Option<&'a Digest>,
+    pub working_dir: &'a Path,
+    pub workspace: &'a Path,
+    pub args: &'a [OsString],
+}
 
 impl CacheKey {
-    pub fn new(
-        binary_hash: &Digest,
-        inputs: Option<&Digest>,
-        binary_id: &str,
-        test_name: &str,
-        working_dir: &Path,
-        workspace: &Path,
-        args: &[OsString],
-    ) -> Self {
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    pub fn compute(parts: CacheKeyParts<'_>) -> Self {
         let mut hasher = Hasher::new();
         hasher.update_field(&CACHE_KEY_VERSION.to_le_bytes());
-        if let Some(inputs) = inputs {
+        if let Some(inputs) = parts.declared_inputs_hash {
             hasher
                 .update_field(b"inputs")
                 .update_field(inputs.as_bytes());
         }
-        hasher.update_field(binary_hash.as_bytes());
-        hasher.update_field(binary_id.as_bytes());
-        hasher.update_field(test_name.as_bytes());
-        let cwd = working_dir.strip_prefix(workspace).unwrap_or(working_dir);
+        hasher.update_field(parts.binary_hash.as_bytes());
+        hasher.update_field(parts.test.binary_id.as_str().as_bytes());
+        hasher.update_field(parts.test.test_name.as_str().as_bytes());
+        let cwd = parts
+            .working_dir
+            .strip_prefix(parts.workspace)
+            .unwrap_or(parts.working_dir);
         hasher.update_field(cwd.as_os_str().as_bytes());
-        for arg in args {
+        for arg in parts.args {
             hasher.update_field(arg.as_bytes());
         }
         Self(*hasher.finalize().as_bytes())
@@ -192,10 +214,13 @@ impl CacheKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hashing::hash;
+    use crate::{
+        hashing::hash,
+        invocation::{BinaryId, TestName},
+    };
     use std::{fs, thread, time::Duration};
 
-    fn stamp(path: &Path) -> Digest {
+    fn stamp(path: &Path) -> FileStamp {
         FileMetadata::read(path).unwrap().to_stamp()
     }
 
@@ -265,7 +290,7 @@ mod tests {
         state.put_file_hash(&path, &stamp(&path), &saved).unwrap();
         assert_eq!(file_hash(&path, Some(&state)).unwrap(), saved);
 
-        let other_stamp = Digest::from_bytes([0; 32]);
+        let other_stamp = FileStamp::new(Digest::from_bytes([0; 32]));
         state.put_file_hash(&path, &other_stamp, &saved).unwrap();
         assert_eq!(file_hash(&path, Some(&state)).unwrap(), hash(b"contents"));
     }
@@ -346,43 +371,57 @@ mod tests {
         assert_eq!(file_hash(&path, None).unwrap(), hash(b"contents"));
     }
 
+    fn key_parts<'a>(test: &'a TestId, binary_hash: &'a Digest) -> CacheKeyParts<'a> {
+        CacheKeyParts {
+            test,
+            binary_hash,
+            declared_inputs_hash: None,
+            working_dir: Path::new("/workspace"),
+            workspace: Path::new("/workspace"),
+            args: &[],
+        }
+    }
+
     #[test]
     fn key_distinguishes_binary_content_and_test_context() {
-        let key = |contents: &[u8], id, name, cwd| {
-            CacheKey::new(
-                &hash(contents),
-                None,
-                id,
-                name,
-                Path::new(cwd),
-                Path::new("/workspace"),
-                &[],
-            )
+        let mut test = TestId {
+            binary_id: BinaryId::new("binary".into()),
+            test_name: TestName::new("first".into()),
         };
-        let original = key(b"before", "binary", "first", "/workspace");
-        assert_ne!(original, key(b"before", "other", "first", "/workspace"));
-        assert_ne!(original, key(b"before", "binary", "second", "/workspace"));
+        let binary_hash = hash(b"before");
+        let original = CacheKey::compute(key_parts(&test, &binary_hash));
         assert_ne!(
             original,
-            key(b"before", "binary", "first", "/workspace/package")
+            CacheKey::compute(key_parts(&test, &hash(b"after")))
         );
-        assert_ne!(original, key(b"after", "binary", "first", "/workspace"));
+        assert_ne!(
+            original,
+            CacheKey::compute(CacheKeyParts {
+                working_dir: Path::new("/workspace/package"),
+                ..key_parts(&test, &binary_hash)
+            })
+        );
+
+        test.binary_id = BinaryId::new("other".into());
+        assert_ne!(original, CacheKey::compute(key_parts(&test, &binary_hash)));
+        test.binary_id = BinaryId::new("binary".into());
+        test.test_name = TestName::new("second".into());
+        assert_ne!(original, CacheKey::compute(key_parts(&test, &binary_hash)));
     }
 
     #[test]
     fn argument_boundaries_and_order_affect_the_key() {
+        let test = TestId {
+            binary_id: BinaryId::new("binary".into()),
+            test_name: TestName::new("test".into()),
+        };
         let binary_hash = hash(b"contents");
         let key = |args: &[&str]| {
             let args: Vec<_> = args.iter().map(OsString::from).collect();
-            CacheKey::new(
-                &binary_hash,
-                None,
-                "binary",
-                "test",
-                Path::new("/workspace"),
-                Path::new("/workspace"),
-                &args,
-            )
+            CacheKey::compute(CacheKeyParts {
+                args: &args,
+                ..key_parts(&test, &binary_hash)
+            })
         };
         assert_ne!(key(&["ab", "c"]), key(&["a", "bc"]));
         assert_ne!(key(&["a", "b"]), key(&["b", "a"]));

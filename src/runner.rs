@@ -1,10 +1,9 @@
 //! Coordinates the test caching workflow.
 
 use crate::{
-    config,
+    config, declared_inputs,
     execution::{self, CapturedOutput},
-    identity::{self, CacheKey},
-    inputs,
+    identity::{self, CacheKey, CacheKeyParts},
     invocation::Invocation,
     reporting::{self, Outcome},
     storage::{Cache, State},
@@ -15,22 +14,20 @@ use anyhow::{Context, Result};
 pub fn run() -> Result<i32> {
     let invocation = Invocation::parse()?;
     let binary_path = invocation.working_dir.join(&invocation.executable);
-    let declarations = config::declared_inputs(
-        &invocation.workspace,
-        &invocation.profile,
-        &invocation.binary_id,
-        &invocation.test_name,
-    )?;
+    let declarations =
+        config::declared_inputs(&invocation.workspace, &invocation.profile, &invocation.test)?;
     let state = State::open(&invocation.state_dir)
         .inspect_err(|error| eprintln!("prevtest: local state unavailable: {error:#}"))
         .ok();
-    let inputs = inputs::fingerprint(&declarations, &invocation.workspace, state.as_ref())
-        .with_context(|| {
-            format!(
-                "declared inputs for {} {}",
-                invocation.binary_id, invocation.test_name
-            )
-        })?;
+    let declared_inputs_hash =
+        declared_inputs::fingerprint(&declarations, &invocation.workspace, state.as_ref())
+            .with_context(|| {
+                format!(
+                    "declared inputs for {} {}",
+                    invocation.test.binary_id.as_str(),
+                    invocation.test.test_name.as_str()
+                )
+            })?;
     let binary_hash = identity::file_hash(&binary_path, state.as_ref());
     // Release the state connection before running the test, which may take a while.
     drop(state);
@@ -38,15 +35,14 @@ pub fn run() -> Result<i32> {
         Ok(hash) => hash,
         Err(error) => return on_cache_unavailable(&invocation, error),
     };
-    let key = CacheKey::new(
-        &binary_hash,
-        inputs.as_ref(),
-        &invocation.binary_id,
-        &invocation.test_name,
-        &invocation.working_dir,
-        &invocation.workspace,
-        &invocation.args,
-    );
+    let key = CacheKey::compute(CacheKeyParts {
+        test: &invocation.test,
+        binary_hash: &binary_hash,
+        declared_inputs_hash: declared_inputs_hash.as_ref(),
+        working_dir: &invocation.working_dir,
+        workspace: &invocation.workspace,
+        args: &invocation.args,
+    });
     let cache = match Cache::open(&invocation.cache_dir) {
         Ok(cache) => cache,
         Err(error) => return on_cache_unavailable(&invocation, error),
@@ -129,12 +125,7 @@ fn execute_and_update_cache(
 ) -> Result<RunResult> {
     let executed = execution::run(&invocation.executable, &invocation.args)?;
     let cache_update = if executed.status.success() {
-        cache.put_result(
-            key,
-            &invocation.binary_id,
-            &invocation.test_name,
-            &executed.output,
-        )
+        cache.put_result(key, &invocation.test, &executed.output)
     } else {
         cache.delete_result(key)
     };
