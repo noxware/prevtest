@@ -1,6 +1,7 @@
 [[profile.default.overrides]]
 filter = 'binary_id(=example-tests::inputs) and test(=tests::reads_greeting)'
 files = ["greeting.txt"]
+env = ["EXPECTED_GREETING"]
 
 [[profile.default.overrides]]
 filter = 'test(=tests::reads_number)'

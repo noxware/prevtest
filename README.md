@@ -48,31 +48,36 @@ cargo install --git https://github.com/noxware/nextest --branch wrapper-report -
 
 ## Declaring test dependencies
 
-A test can read a fixture at runtime. Editing that fixture leaves the test binary
-unchanged, so prevtest could reuse a stale result. Declare the fixture in
-`prevtest.toml` at the workspace root so its contents count toward the test's
-cache key.
+You need to declare your tests' external runtime dependencies so prevtest invalidates the cached results when those dependencies change.
+
+To do so, you can declare them in `prevtest.toml` at the root of the workspace, using a subset of nextest filters and profile rules. For example:
 
 ```toml
+# The `default` profile is special. It's a fallback for other profiles.
+# All tests will depend on `APP_MODE` unless `env` as a whole is overridden.
+[profile.default]
+env = ["APP_MODE"]
+
+# The specific test `loads_defaults` will depend on `defaults.json` and the `my-app` Cargo binary target.
 [[profile.default.overrides]]
-filter = 'package(=my-crate) and test(=tests::loads_defaults)'
-files = ["fixtures/defaults.json"]
+filter = 'binary_id(=my-crate::cli) and test(=tests::loads_defaults)'
+files = ["fixtures/defaults.json", { bin = "my-app" }]
+
+# Other tests will depend on `my-app` and the whole `fixtures/` directory.
+[[profile.default.overrides]]
+filter = 'binary_id(=my-crate::cli)'
+files = ["fixtures/", { bin = "my-app" }]
+
+# In this custom `ci` profile, we add `CI_REGION` as an env var dependency.
+# This profile is used when you run `cargo nextest run --profile ci`.
+[[profile.ci.overrides]]
+filter = 'binary_id(=my-crate::cli)'
+env = ["APP_MODE", "CI_REGION"]
 ```
 
-- Paths are relative to the workspace root.
-- If a path is a directory, prevtest tracks file names and contents recursively.
-- For a Cargo binary target named `helper`, use `files = [{ bin = "helper" }]`. Nextest supplies its path in `NEXTEST_BIN_EXE_helper` for integration tests and benchmarks.
-- If a declared input is missing or unreadable, prevtest reports it and fails before launching the test.
-- Filters use a subset of nextest filtersets: `package()`, `binary_id()`, `test()`, `all()` and `none()`, with nextest's operators and name matchers. Other predicates are rejected.
-
-Profiles fall back directly to `default`. Custom `inherits` chains are unsupported.
-For example, if you define a nextest profile named `ci` and run `cargo nextest run --profile ci`,
-prevtest takes the first applicable `files` list in this order:
-
-1. A matching `[[profile.ci.overrides]]`, in declaration order.
-2. A matching `[[profile.default.overrides]]`, in declaration order.
-3. `[profile.ci]`'s `files`.
-4. `[profile.default]`'s `files`.
+Limitations:
+- Custom `inherits` is not supported. Profiles fall back to `default` directly.
+- Filters support nextest's operators and name matchers, but only the predicates `package()`, `binary_id()`, `test()`, `all()` and `none()`. Other predicates are rejected.
 
 ## Options
 

@@ -44,6 +44,7 @@ fn cache_lifecycle() {
         .arg(&config)
         .args(["--no-fail-fast", "--success-output", "immediate"])
         .env("CARGO_TARGET_DIR", project.path().join("target"))
+        .env_remove("EXPECTED_GREETING")
         .env_remove("PREVTEST_CACHE_DIR")
         .env_remove("PREVTEST_STATE_DIR")
         .env_remove("PREVTEST_FORCE");
@@ -74,11 +75,21 @@ fn cache_lifecycle() {
     fs::write(&helper, code.replace("print!", "println!")).unwrap();
     check_run(&mut cmd, &executions, true, 3, 3);
 
+    // Unset, empty and distinct values have separate keys for reads_greeting.
+    cmd.env("EXPECTED_GREETING", "");
+    check_run(&mut cmd, &executions, false, 4, 3);
+    cmd.env("EXPECTED_GREETING", "hello");
+    check_run(&mut cmd, &executions, true, 5, 3);
+    cmd.env("EXPECTED_GREETING", "goodbye");
+    check_run(&mut cmd, &executions, false, 6, 3);
+    cmd.env_remove("EXPECTED_GREETING");
+    check_run(&mut cmd, &executions, true, 6, 3);
+
     // A changed assertion rebuilds the binary and invalidates both cached results.
     let source = project.path().join("tests/inputs.rs");
     let code = fs::read_to_string(&source).unwrap();
     fs::write(&source, code.replace("\"hello\"", "\"goodbye\"")).unwrap();
-    check_run(&mut cmd, &executions, false, 4, 4);
+    check_run(&mut cmd, &executions, false, 7, 4);
 }
 
 #[track_caller]

@@ -94,6 +94,7 @@ filesystem = { isolation = "none" }
 [[profile.default.overrides]]
 filter = 'binary_id(=my-crate) and test(=tests::loads_defaults)'
 files = ["fixtures/defaults.json"]
+env = ["APP_MODE"]
 filesystem = { isolation = "sandbox" }
 
 [[profile.ci.overrides]]
@@ -104,9 +105,9 @@ filesystem = { isolation = "sandbox" }
 The wrapper would use `NEXTEST_PROFILE` to select the profile, following nextest's
 inheritance and override precedence per setting. Here, CI enables isolation for
 all tests while retaining the declared files
-([inherited](https://nexte.st/docs/configuration/#profile-inheritance) from `default`). For
-`files`, the first matching rule that defines it would supply the complete list,
-without merging other rules' lists.
+([inherited](https://nexte.st/docs/configuration/#profile-inheritance) from `default`).
+For each of `files` and `env`, the first matching rule that defines the setting
+supplies the complete list.
 
 > [!NOTE]
 > Pending decision:
@@ -169,7 +170,8 @@ to review.
 ## Cache invalidation
 
 Cache validation uses the content hashes of the binary and declared files.
-A different hash invalidates the cached result.
+The key also includes each declared environment variable's name and runtime
+value. An unset variable is distinct from an empty one.
 
 The wrapper runs once per test, so prevtest avoids rehashing the same binary each
 time. It reuses a file's hash while its metadata stays the same, including inode,
@@ -194,10 +196,7 @@ Inputs are assumed to remain stable during test execution.
 Changes to declared input paths or effective execution settings invalidate the
 result.
 
-> [!NOTE]
-> Pending decision:
->
-> Which environment variables and invocation arguments affect reuse.
+The key includes the arguments passed to the test, in order.
 
 ## Challenges
 

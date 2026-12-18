@@ -9,30 +9,37 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{collections::BTreeSet, env, os::unix::ffi::OsStrExt, path::Path};
 
+#[derive(Debug, Default)]
+pub struct DeclaredInputs {
+    pub files: BTreeSet<DeclaredFile>,
+    pub env: BTreeSet<String>,
+}
+
 #[derive(Clone, Debug, Ord, PartialOrd, PartialEq, Eq, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
-pub enum DeclaredInput {
+pub enum DeclaredFile {
     Path(String),
     Binary { bin: String },
 }
 
-/// Computes a portable digest of the files selected for one test.
+/// Computes a digest of the test's declared inputs.
 #[cfg_attr(
     feature = "timings",
     tracing::instrument(name = "inputs.hash", skip_all)
 )]
 pub fn fingerprint(
-    inputs: &BTreeSet<DeclaredInput>,
+    inputs: &DeclaredInputs,
     workspace: &Path,
     state: Option<&State>,
 ) -> Result<Option<Digest>> {
-    if inputs.is_empty() {
+    if inputs.files.is_empty() && inputs.env.is_empty() {
         return Ok(None);
     }
+
     let mut hasher = Hasher::new();
-    for input in inputs {
+    for input in &inputs.files {
         match input {
-            DeclaredInput::Path(name) => {
+            DeclaredFile::Path(name) => {
                 ensure!(
                     !name.is_empty() && Path::new(name).is_relative(),
                     "expected a workspace-relative input: {name:?}"
@@ -44,7 +51,7 @@ pub fn fingerprint(
                     .update_field(name.as_bytes())
                     .update_field(digest.as_bytes());
             }
-            DeclaredInput::Binary { bin } => {
+            DeclaredFile::Binary { bin } => {
                 ensure!(
                     !bin.is_empty() && !bin.contains(['=', '\0', '/']),
                     "invalid Cargo target name: {bin:?}"
@@ -60,6 +67,20 @@ pub fn fingerprint(
             }
         }
     }
+
+    for name in &inputs.env {
+        ensure!(
+            !name.is_empty() && !name.contains(['=', '\0']),
+            "invalid environment variable name: {name:?}"
+        );
+
+        hasher.update_field(b"env").update_field(name.as_bytes());
+        match env::var_os(name) {
+            Some(value) => hasher.update_field(b"set").update_field(value.as_bytes()),
+            None => hasher.update_field(b"unset"),
+        };
+    }
+
     Ok(Some(hasher.finalize()))
 }
 
@@ -111,7 +132,10 @@ mod tests {
     #[test]
     fn directory_digest_tracks_relative_paths_and_file_contents() {
         let project = tempfile::tempdir().unwrap();
-        let inputs = BTreeSet::from([DeclaredInput::Path("fixtures".into())]);
+        let inputs = DeclaredInputs {
+            files: BTreeSet::from([DeclaredFile::Path("fixtures".into())]),
+            ..Default::default()
+        };
         let root = project.path().canonicalize().unwrap();
         let original = root.join("original");
         let relocated = root.join("relocated");

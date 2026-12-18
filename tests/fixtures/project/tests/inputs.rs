@@ -5,7 +5,8 @@ mod tests {
     fn reads_greeting() {
         record_execution("reads_greeting");
         let greeting = fs::read_to_string("greeting.txt").unwrap();
-        assert_eq!(greeting.trim(), "hello");
+        let expected = std::env::var("EXPECTED_GREETING").unwrap_or_else(|_| "hello".into());
+        assert_eq!(greeting.trim(), expected);
     }
 
     #[test]
