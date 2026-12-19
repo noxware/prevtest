@@ -81,11 +81,11 @@ Limitations:
 
 ## Options
 
-| Environment variable | Default | Description |
-| --- | --- | --- |
-| `PREVTEST_FORCE` | `false` | Run tests even when cached, still updating the cache. Same as `--force`. |
-| `PREVTEST_CACHE_DIR` | `.prevtest/cache` | Test results. Can be saved and restored in CI. |
-| `PREVTEST_STATE_DIR` | `.prevtest/state` | Machine-local state. Do not restore in CI. |
+| Environment variable | CLI argument | Default | Description |
+| --- | --- | --- | --- |
+| `PREVTEST_FORCE` | `--force` | `false` | Run tests even when cached, still updating the cache. |
+| `PREVTEST_CACHE_DIR` | | `.prevtest/cache` | Test results. Can be saved and restored in CI. |
+| `PREVTEST_STATE_DIR` | | `.prevtest/state` | Machine-local state. Do not restore in CI. |
 
 > [!WARNING]
 >
