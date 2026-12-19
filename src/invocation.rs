@@ -16,6 +16,14 @@ struct Args {
     #[arg(long, env = "PREVTEST_FORCE", value_parser = BoolishValueParser::new())]
     force: bool,
 
+    /// Directory for cached test results.
+    #[arg(long, env = "PREVTEST_CACHE_DIR", default_value = DEFAULT_CACHE_DIR)]
+    cache_dir: OsString,
+
+    /// Directory for machine-local state.
+    #[arg(long, env = "PREVTEST_STATE_DIR", default_value = DEFAULT_STATE_DIR)]
+    state_dir: OsString,
+
     /// Test executable followed by its arguments.
     #[arg(required = true, num_args = 1.., trailing_var_arg = true)]
     command: Vec<OsString>,
@@ -96,11 +104,12 @@ impl Invocation {
         let workspace = workspace
             .canonicalize()
             .context("resolving workspace root")?;
+
         // Relative directories resolve from the workspace root.
-        let dir = |var, default: &str| workspace.join(env::var_os(var).unwrap_or(default.into()));
-        let cache_dir = dir("PREVTEST_CACHE_DIR", DEFAULT_CACHE_DIR);
-        let state_dir = dir("PREVTEST_STATE_DIR", DEFAULT_STATE_DIR);
+        let cache_dir = workspace.join(args.cache_dir);
+        let state_dir = workspace.join(args.state_dir);
         let mut command = args.command.into_iter();
+
         Ok(Self {
             executable: command.next().context("test executable is missing")?,
             args: command.collect(),
@@ -148,8 +157,23 @@ mod tests {
 
     #[test]
     fn arguments_after_the_executable_are_passed_through() {
-        let args = parse(&["prevtest", "binary", "--force", "--exact"]).unwrap();
+        let args = parse(&[
+            "prevtest",
+            "--cache-dir=cache",
+            "--state-dir=state",
+            "binary",
+            "--force",
+            "--cache-dir=other",
+            "--exact",
+        ])
+        .unwrap();
+
+        assert_eq!(args.cache_dir, "cache");
+        assert_eq!(args.state_dir, "state");
         assert!(!args.force);
-        assert_eq!(args.command, ["binary", "--force", "--exact"]);
+        assert_eq!(
+            args.command,
+            ["binary", "--force", "--cache-dir=other", "--exact"]
+        );
     }
 }
