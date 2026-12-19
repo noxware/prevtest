@@ -84,11 +84,12 @@ Limitations:
 | Environment variable | Default | Description |
 | --- | --- | --- |
 | `PREVTEST_FORCE` | `false` | Run tests even when cached, still updating the cache. Same as `--force`. |
-| `PREVTEST_CACHE_DIR` | `.prevtest/cache` | Test results. |
-| `PREVTEST_STATE_DIR` | `.prevtest/state` | Machine-local state. |
+| `PREVTEST_CACHE_DIR` | `.prevtest/cache` | Test results. Can be saved and restored in CI. |
+| `PREVTEST_STATE_DIR` | `.prevtest/state` | Machine-local state. Do not restore in CI. |
 
-- Relative directories resolve from the workspace root.
-- **Only the cache directory is meant to be saved and restored in CI.** The state directory holds information that only applies to the machine that wrote it.
+> [!WARNING]
+>
+> If the cache key is unchanged, and you force the run, but the tool fails to update the cache, prevtest may reuse a stale cache entry on subsequent runs. Address the problem and run with `--force` again.
 
 ## Development
 

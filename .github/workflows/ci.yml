@@ -50,7 +50,7 @@ jobs:
       - uses: taiki-e/install-action@v2.90.3
         with:
           tool: cargo-nextest@0.9.151
-      - run: cargo nextest run --locked --all-targets --profile ci
+      - run: cargo nextest run --locked --all-targets --features timings --profile ci
 
   prevtest:
     name: Tests with prevtest (${{ matrix.os }}, ${{ matrix.nextest }})

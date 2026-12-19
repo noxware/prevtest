@@ -5,7 +5,7 @@
 //! what they learn, such as file hashes.
 
 use crate::{hashing::Digest, identity::FileStamp};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     fs::{self, OpenOptions},
@@ -51,13 +51,17 @@ impl State {
             .write(true)
             .truncate(false)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&clock)?;
+            .open(&clock)
+            .with_context(|| format!("opening state clock {}", clock.display()))?;
+
         ensure!(
             file.metadata()?.is_file(),
             "{} is not a regular file",
             clock.display()
         );
-        file.write_all_at(&[0], 0)?;
+        file.write_all_at(&[0], 0)
+            .with_context(|| format!("writing state clock {}", clock.display()))?;
+
         Ok(file.metadata()?)
     }
 
@@ -68,16 +72,27 @@ impl State {
     )]
     pub fn lock_path(&self, path: &Path) -> Result<fs::File> {
         let locks = self.directory.join("locks");
-        fs::create_dir_all(&locks)?;
+        fs::create_dir_all(&locks)
+            .with_context(|| format!("creating lock directory {}", locks.display()))?;
+
         let name = blake3::hash(path.as_os_str().as_bytes()).to_hex();
+        let lock_path = locks.join(name.as_str());
         let lock = OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(false)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(locks.join(name.as_str()))?;
-        ensure!(lock.metadata()?.is_file(), "expected a regular lock file");
-        lock.lock()?;
+            .open(&lock_path)
+            .with_context(|| format!("opening lock file {}", lock_path.display()))?;
+
+        ensure!(
+            lock.metadata()?.is_file(),
+            "{} is not a regular lock file",
+            lock_path.display()
+        );
+        lock.lock()
+            .with_context(|| format!("locking {}", lock_path.display()))?;
+
         Ok(lock)
     }
 
@@ -87,14 +102,14 @@ impl State {
         tracing::instrument(name = "state.lookup", skip_all)
     )]
     pub fn get_file_hash(&self, path: &Path, stamp: &FileStamp) -> Result<Option<Digest>> {
-        Ok(self
-            .db
+        self.db
             .query_row(
                 "SELECT hash FROM file_hashes WHERE path = ?1 AND stamp = ?2",
                 params![path.as_os_str().as_bytes(), stamp.as_bytes()],
                 |row| Ok(Digest::from_bytes(row.get(0)?)),
             )
-            .optional()?)
+            .optional()
+            .with_context(|| format!("loading file hash from {}", self.directory.display()))
     }
 
     /// Replaces any hash saved for this file.
@@ -103,15 +118,18 @@ impl State {
         tracing::instrument(name = "state.store", skip_all)
     )]
     pub fn put_file_hash(&self, path: &Path, stamp: &FileStamp, hash: &Digest) -> Result<()> {
-        self.db.execute(
-            "INSERT INTO file_hashes (path, stamp, hash) VALUES (?1, ?2, ?3)
-             ON CONFLICT(path) DO UPDATE SET stamp = excluded.stamp, hash = excluded.hash",
-            params![
-                path.as_os_str().as_bytes(),
-                stamp.as_bytes(),
-                hash.as_bytes()
-            ],
-        )?;
+        self.db
+            .execute(
+                "INSERT INTO file_hashes (path, stamp, hash) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(path) DO UPDATE SET stamp = excluded.stamp, hash = excluded.hash",
+                params![
+                    path.as_os_str().as_bytes(),
+                    stamp.as_bytes(),
+                    hash.as_bytes()
+                ],
+            )
+            .with_context(|| format!("saving file hash in {}", self.directory.display()))?;
+
         Ok(())
     }
 }

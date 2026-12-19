@@ -45,6 +45,8 @@ fn cache_lifecycle() {
         .args(["--no-fail-fast", "--success-output", "immediate"])
         .env("CARGO_TARGET_DIR", project.path().join("target"))
         .env_remove("EXPECTED_GREETING")
+        .env_remove("NEXTEST_RUN_WRAPPER_REPORT")
+        .env_remove("PREVTEST_TIMINGS_FILE")
         .env_remove("PREVTEST_CACHE_DIR")
         .env_remove("PREVTEST_STATE_DIR")
         .env_remove("PREVTEST_FORCE");

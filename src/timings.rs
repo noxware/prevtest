@@ -1,5 +1,6 @@
 //! Collects one wrapper's spans and appends them to a shared Chrome trace.
 
+use anyhow::Context as _;
 use serde_json::{Value, json};
 use std::{
     env,
@@ -68,13 +69,9 @@ pub fn init() -> Option<Trace> {
 }
 
 impl Trace {
-    pub fn finish(self) {
-        if let Err(error) = self.write() {
-            eprintln!(
-                "prevtest: writing timings to {}: {error}",
-                self.path.display()
-            );
-        }
+    pub fn finish(self) -> anyhow::Result<()> {
+        self.write()
+            .with_context(|| format!("writing timings to {}", self.path.display()))
     }
 
     fn write(&self) -> io::Result<()> {

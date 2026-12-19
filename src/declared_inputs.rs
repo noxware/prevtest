@@ -30,7 +30,7 @@ pub enum DeclaredFile {
 pub fn fingerprint(
     inputs: &DeclaredInputs,
     workspace: &Path,
-    state: Option<&State>,
+    state: &State,
 ) -> Result<Option<Digest>> {
     if inputs.files.is_empty() && inputs.env.is_empty() {
         return Ok(None);
@@ -84,7 +84,7 @@ pub fn fingerprint(
     Ok(Some(hasher.finalize()))
 }
 
-fn hash_tree(workspace: &Path, name: &Path, state: Option<&State>) -> Result<Digest> {
+fn hash_tree(workspace: &Path, name: &Path, state: &State) -> Result<Digest> {
     let mut hasher = Hasher::new();
     let root = workspace.join(name);
     let resolved = root.canonicalize()?;
@@ -139,7 +139,8 @@ mod tests {
         let root = project.path().canonicalize().unwrap();
         let original = root.join("original");
         let relocated = root.join("relocated");
-        let digest = |workspace: &Path| fingerprint(&inputs, workspace, None).unwrap().unwrap();
+        let state = State::open(&root.join("state")).unwrap();
+        let digest = |workspace: &Path| fingerprint(&inputs, workspace, &state).unwrap().unwrap();
         for root in [&original, &relocated] {
             fs::create_dir_all(root.join("fixtures/nested")).unwrap();
             fs::write(root.join("fixtures/nested/value"), "one").unwrap();

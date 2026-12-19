@@ -13,80 +13,46 @@ use std::{
     path::Path,
 };
 
-/// Returns the hash of a file's contents. With local state, a hash saved for the
-/// same file metadata is reused. A new hash is saved only if the file last changed
-/// before it was read, according to the filesystem's own clock, so a later write
-/// within the same timestamp tick can't leave the metadata unchanged. Problems
-/// with the local state only cost a rehash.
+/// Returns the file's content hash, reusing it when the metadata matches.
+///
+/// A new hash is saved only if the file's last change strictly predates
+/// the filesystem timestamp taken before reading it.
 #[cfg_attr(feature = "timings", tracing::instrument(name = "file.hash", skip_all))]
-pub fn file_hash(path: &Path, state: Option<&State>) -> Result<Digest> {
+pub fn file_hash(path: &Path, state: &State) -> Result<Digest> {
     let metadata = FileMetadata::read(path)?;
-    let Some(state) = state else {
-        return hash_contents(path);
-    };
-
     let stamp = metadata.to_stamp();
-    if let Some(hash) = saved_hash(state, path, &stamp) {
+
+    if let Some(hash) = state.get_file_hash(path, &stamp)? {
         return Ok(hash);
     }
 
     // Read the clock before the contents. A write after the read gets a timestamp
     // no earlier than the clock, while saving requires a change strictly before
     // it, so the saved stamp can't match the rewritten file.
-    let clock = match state.touch_clock() {
-        Ok(clock) => FileMetadata::from(&clock),
-        Err(error) => {
-            on_state_error(path, &error);
-            return hash_contents(path);
-        }
-    };
+    let clock = FileMetadata::from(&state.touch_clock()?);
     if !metadata.changed_before(&clock) {
         return hash_contents(path);
     }
 
-    let _lock = match state.lock_path(path) {
-        Ok(lock) => lock,
-        Err(error) => {
-            on_state_error(path, &error);
-            return hash_contents(path);
-        }
-    };
+    let _lock = state.lock_path(path)?;
 
     // The file or its saved hash may have changed while we waited for the lock.
     if FileMetadata::read(path)?.to_stamp() != stamp {
         return hash_contents(path);
     }
-    if let Some(hash) = saved_hash(state, path, &stamp) {
+    if let Some(hash) = state.get_file_hash(path, &stamp)? {
         return Ok(hash);
     }
 
     let hash = hash_contents(path)?;
-    if let Err(error) = state.put_file_hash(path, &stamp, &hash) {
-        on_state_error(path, &error);
-    }
+    state.put_file_hash(path, &stamp, &hash)?;
+
     Ok(hash)
 }
 
 fn hash_contents(path: &Path) -> Result<Digest> {
     let file = File::open(path)?;
     Ok(hashing::hash_reader(file)?)
-}
-
-fn saved_hash(state: &State, path: &Path, stamp: &FileStamp) -> Option<Digest> {
-    match state.get_file_hash(path, stamp) {
-        Ok(hash) => hash,
-        Err(error) => {
-            on_state_error(path, &error);
-            None
-        }
-    }
-}
-
-fn on_state_error(path: &Path, error: &anyhow::Error) {
-    eprintln!(
-        "prevtest: file hash cache failed for {}: {error:#}",
-        path.display()
-    );
 }
 
 /// Metadata that changes when a file is rewritten or replaced, but not when it
@@ -288,11 +254,11 @@ mod tests {
         // A saved hash that differs from the contents shows it was reused.
         let saved = hash(b"saved");
         state.put_file_hash(&path, &stamp(&path), &saved).unwrap();
-        assert_eq!(file_hash(&path, Some(&state)).unwrap(), saved);
+        assert_eq!(file_hash(&path, &state).unwrap(), saved);
 
         let other_stamp = FileStamp::new(Digest::from_bytes([0; 32]));
         state.put_file_hash(&path, &other_stamp, &saved).unwrap();
-        assert_eq!(file_hash(&path, Some(&state)).unwrap(), hash(b"contents"));
+        assert_eq!(file_hash(&path, &state).unwrap(), hash(b"contents"));
     }
 
     #[test]
@@ -303,7 +269,7 @@ mod tests {
         let state = State::open(&dir.path().join("state")).unwrap();
 
         wait_for_clock(&path, &state);
-        file_hash(&path, Some(&state)).unwrap();
+        file_hash(&path, &state).unwrap();
         assert_eq!(
             state.get_file_hash(&path, &stamp(&path)).unwrap(),
             Some(hash(b"contents"))
@@ -329,7 +295,7 @@ mod tests {
             let lock = state.lock_path(&path).unwrap();
             let reader = scope.spawn(|| {
                 let state = State::open(&state_dir).unwrap();
-                file_hash(&path, Some(&state)).unwrap()
+                file_hash(&path, &state).unwrap()
             });
 
             // Recreating the clock means the reader already looked up A's stamp.
@@ -351,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn hashes_without_saving_when_the_clock_is_unusable() {
+    fn reports_an_unusable_state_clock() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("input");
         fs::write(&path, b"contents").unwrap();
@@ -359,16 +325,7 @@ mod tests {
         let state = State::open(&state_dir).unwrap();
         fs::create_dir(state_dir.join("clock")).unwrap();
 
-        assert_eq!(file_hash(&path, Some(&state)).unwrap(), hash(b"contents"));
-        assert_eq!(state.get_file_hash(&path, &stamp(&path)).unwrap(), None);
-    }
-
-    #[test]
-    fn hashes_files_without_local_state() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("input");
-        fs::write(&path, b"contents").unwrap();
-        assert_eq!(file_hash(&path, None).unwrap(), hash(b"contents"));
+        assert!(file_hash(&path, &state).is_err());
     }
 
     fn key_parts<'a>(test: &'a TestId, binary_hash: &'a Digest) -> CacheKeyParts<'a> {

@@ -17,16 +17,28 @@ fn main() {
     #[cfg(feature = "timings")]
     let trace = timings::init();
 
-    let result = runner::run();
+    let mut exit_code = 0;
+    let mut errors = Vec::new();
+
+    match runner::run() {
+        Ok(code) => exit_code = code,
+        Err(error) => errors.push(error),
+    }
+
     #[cfg(feature = "timings")]
-    if let Some(trace) = trace {
-        trace.finish();
+    if let Some(trace) = trace
+        && let Err(error) = trace.finish()
+    {
+        errors.push(error);
     }
-    match result {
-        Ok(code) => std::process::exit(code),
-        Err(error) => {
+
+    if !errors.is_empty() {
+        for error in errors {
             eprintln!("prevtest: {error:#}");
-            std::process::exit(WRAPPER_ERROR_EXIT_CODE);
         }
+
+        exit_code = WRAPPER_ERROR_EXIT_CODE;
     }
+
+    std::process::exit(exit_code);
 }
