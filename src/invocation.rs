@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, builder::BoolishValueParser};
-use std::{env, ffi::OsString, path::PathBuf};
+use std::{env, ffi::OsString, fmt, path::PathBuf};
 
 const DEFAULT_CACHE_DIR: &str = ".prevtest/cache";
 // Separate from the cache directory, which CI may save and restore.
@@ -60,6 +60,12 @@ impl TestName {
 pub struct TestId {
     pub binary_id: BinaryId,
     pub test_name: TestName,
+}
+
+impl fmt::Display for TestId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.binary_id.as_str(), self.test_name.as_str())
+    }
 }
 
 pub struct Invocation {

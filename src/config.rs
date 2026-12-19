@@ -2,7 +2,7 @@
 
 use crate::{
     declared_inputs::{DeclaredFile, DeclaredInputs},
-    invocation::{ProfileName, TestId},
+    invocation::{Invocation, ProfileName, TestId},
 };
 use anyhow::{Context, Result, anyhow, bail};
 use nextest_filtering::{ParsedExpr, ParsedLeaf};
@@ -10,7 +10,6 @@ use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
-    path::Path,
 };
 
 #[derive(Deserialize)]
@@ -37,13 +36,9 @@ struct Override {
     env: Option<BTreeSet<String>>,
 }
 
-/// Loads and resolves declarations before looking up a cached result.
-pub fn declared_inputs(
-    workspace: &Path,
-    profile: &ProfileName,
-    test: &TestId,
-) -> Result<DeclaredInputs> {
-    let path = workspace.join("prevtest.toml");
+/// Loads the declarations that apply to this invocation.
+pub fn resolve(invocation: &Invocation) -> Result<DeclaredInputs> {
+    let path = invocation.workspace.join("prevtest.toml");
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -51,14 +46,16 @@ pub fn declared_inputs(
         }
         Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
     };
-    resolve(&text, profile, test).with_context(|| format!("loading {}", path.display()))
+
+    select(&text, &invocation.profile, &invocation.test)
+        .with_context(|| format!("loading {}", path.display()))
 }
 
 #[cfg_attr(
     feature = "timings",
-    tracing::instrument(name = "inputs.resolve", skip_all)
+    tracing::instrument(name = "config.resolve", skip_all)
 )]
-fn resolve(text: &str, profile: &ProfileName, test: &TestId) -> Result<DeclaredInputs> {
+fn select(text: &str, profile: &ProfileName, test: &TestId) -> Result<DeclaredInputs> {
     let config: Config = toml::from_str(text)?;
     let mut matching = BTreeMap::<_, Vec<_>>::new();
 
@@ -142,7 +139,7 @@ mod tests {
             files = ["later"]
         "#;
         let files = |test| {
-            resolve(text, &ProfileName::new("ci".into()), &test_id(test))
+            select(text, &ProfileName::new("ci".into()), &test_id(test))
                 .unwrap()
                 .files
         };
@@ -173,7 +170,7 @@ mod tests {
         let ci = ProfileName::new("ci".into());
         let default = ProfileName::new("default".into());
 
-        let ci_test_a = resolve(text, &ci, &test_id("test_a")).unwrap();
+        let ci_test_a = select(text, &ci, &test_id("test_a")).unwrap();
         assert!(ci_test_a.env.is_empty());
         assert!(
             ci_test_a
@@ -181,17 +178,17 @@ mod tests {
                 .contains(&DeclaredFile::Path("defaults.json".into()))
         );
 
-        let ci_test_b = resolve(text, &ci, &test_id("test_b")).unwrap();
+        let ci_test_b = select(text, &ci, &test_id("test_b")).unwrap();
         assert_eq!(ci_test_b.env, BTreeSet::from(["APP_MODE".into()]));
 
-        let default_test_b = resolve(text, &default, &test_id("test_b")).unwrap();
+        let default_test_b = select(text, &default, &test_id("test_b")).unwrap();
         assert_eq!(default_test_b.env, BTreeSet::from(["LANG".into()]));
     }
 
     #[test]
     fn unsupported_predicate_is_rejected_even_in_an_unselected_profile() {
         let text = "[[profile.ci.overrides]]\nfilter = 'all() or deps(my-crate)'\nfiles = []";
-        let err = resolve(
+        let err = select(
             text,
             &ProfileName::new("default".into()),
             &test_id("example"),
