@@ -8,9 +8,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 
-#[cfg_attr(feature = "timings", tracing::instrument(name = "wrapper.run"))]
-pub fn run() -> Result<i32> {
-    let invocation = Invocation::parse()?;
+pub fn run(invocation: Invocation) -> Result<i32> {
     let settings = config::resolve(&invocation)?;
     let inputs = settings
         .inputs

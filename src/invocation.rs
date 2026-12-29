@@ -28,6 +28,11 @@ struct Args {
     #[arg(long, env = "PREVTEST_REPORT_FILE")]
     report_file: Option<PathBuf>,
 
+    /// Append wrapper timings to a Chrome trace file.
+    #[cfg(feature = "timings")]
+    #[arg(long, env = "PREVTEST_TIMINGS_FILE")]
+    timings_file: Option<PathBuf>,
+
     /// Test executable followed by its arguments.
     #[arg(required = true, num_args = 1.., trailing_var_arg = true)]
     command: Vec<OsString>,
@@ -99,10 +104,11 @@ pub struct Invocation {
     pub force: bool,
     pub wrapper_report_path: Option<PathBuf>,
     pub report_file: Option<ReportFile>,
+    #[cfg(feature = "timings")]
+    pub timings_file: Option<PathBuf>,
 }
 
 impl Invocation {
-    #[cfg_attr(feature = "timings", tracing::instrument(name = "invocation.parse"))]
     pub fn parse() -> Result<Self> {
         let args = Args::parse();
         ensure!(
@@ -120,6 +126,8 @@ impl Invocation {
         // Relative paths resolve from the workspace root.
         let cache_dir = workspace.join(args.cache_dir);
         let state_dir = workspace.join(args.state_dir);
+        #[cfg(feature = "timings")]
+        let timings_file = args.timings_file.map(|path| workspace.join(path));
 
         let attempt = env::var("NEXTEST_ATTEMPT").unwrap_or_else(|_| "1".into());
         let stress = env::var("NEXTEST_STRESS_CURRENT")
@@ -163,6 +171,8 @@ impl Invocation {
             force,
             wrapper_report_path: env::var_os("NEXTEST_RUN_WRAPPER_REPORT").map(PathBuf::from),
             report_file,
+            #[cfg(feature = "timings")]
+            timings_file,
         })
     }
 }

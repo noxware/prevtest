@@ -22,7 +22,7 @@ const MONOTONIC_CLOCK_ID: libc::clockid_t = libc::CLOCK_UPTIME_RAW;
 #[cfg(not(target_vendor = "apple"))]
 const MONOTONIC_CLOCK_ID: libc::clockid_t = libc::CLOCK_MONOTONIC;
 
-fn monotonic_ns() -> Option<i128> {
+pub fn monotonic_ns() -> Option<i128> {
     let mut now = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
@@ -48,9 +48,16 @@ impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Spans {
         let Some(start) = span.extensions().get::<i128>().copied() else {
             return;
         };
+
+        self.record(span.name(), start, end);
+    }
+}
+
+impl Spans {
+    fn record(&self, name: &str, start: i128, end: i128) {
         // These spans cover synchronous operations on the wrapper's main thread.
         self.0.lock().unwrap().push(json!({
-            "name": span.name(), "ph": "X", "pid": process::id(), "tid": 1,
+            "name": name, "ph": "X", "pid": process::id(), "tid": 1,
             "ts": start as f64 / 1000.0, "dur": (end - start) as f64 / 1000.0,
         }));
     }
@@ -61,14 +68,20 @@ pub struct Trace {
     spans: Spans,
 }
 
-pub fn init() -> Option<Trace> {
-    let path = env::var_os("PREVTEST_TIMINGS_FILE")?.into();
+pub fn init(path: PathBuf) -> Trace {
     let spans = Spans::default();
     tracing_subscriber::registry().with(spans.clone()).init();
-    Some(Trace { path, spans })
+
+    Trace { path, spans }
 }
 
 impl Trace {
+    pub fn record(&self, name: &str, start: Option<i128>, end: Option<i128>) {
+        if let (Some(start), Some(end)) = (start, end) {
+            self.spans.record(name, start, end);
+        }
+    }
+
     pub fn finish(self) -> anyhow::Result<()> {
         self.write()
             .with_context(|| format!("writing timings to {}", self.path.display()))

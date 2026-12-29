@@ -5,6 +5,10 @@ use std::{
 };
 
 fn wrapper(workspace: &Path) -> Command {
+    wrapper_with_args(workspace, &[])
+}
+
+fn wrapper_with_args(workspace: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_prevtest"));
     cmd.current_dir(workspace)
         .env_clear()
@@ -15,6 +19,7 @@ fn wrapper(workspace: &Path) -> Command {
         .env("NEXTEST_BINARY_ID", "example")
         .env("NEXTEST_TEST_NAME", "example_test")
         .env("TEST_EXIT", "0")
+        .args(args)
         .args(["/bin/sh", "-c", r#"echo executed; exit "$TEST_EXIT""#]);
 
     cmd
@@ -154,10 +159,14 @@ fn builds_without_timings_ignore_the_timings_file() {
 #[test]
 fn timings_write_error_after_a_passing_test() {
     let project = tempfile::tempdir().unwrap();
-    let timings = project.path().join("missing/timings.json");
+    let workspace = project.path().canonicalize().unwrap();
+    let package = workspace.join("nested");
+    let timings = workspace.join("missing/timings.json");
+    std::fs::create_dir(&package).unwrap();
 
-    let output = wrapper(project.path())
-        .env("PREVTEST_TIMINGS_FILE", &timings)
+    let output = wrapper_with_args(&workspace, &["--timings-file", "missing/timings.json"])
+        .current_dir(package)
+        .env("PREVTEST_TIMINGS_FILE", "ignored.json")
         .output()
         .unwrap();
     assert_wrapper_error(&output, timings.to_str().unwrap());
