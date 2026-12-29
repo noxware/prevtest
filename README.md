@@ -110,6 +110,34 @@ Limitations:
 - Custom `inherits` is not supported. Profiles fall back to `default` directly.
 - Filters support nextest's operators and name matchers, but only the predicates `package()`, `binary_id()`, `test()`, `all()` and `none()`. Other predicates are rejected.
 
+### Checking for missing declarations
+
+If you forget to declare a dependency, prevtest may reuse a cached result even after that dependency changes.
+
+To help you catch tests that rely on undeclared workspace files, prevtest can run each test in a sandbox.
+The sandbox blocks access to those files, causing tests that depend on them to fail.
+
+The following example shows how to turn sandboxing on in `prevtest.toml` for all but one specific test.
+
+```toml
+[profile.default]
+sandbox = true
+
+[[profile.default.overrides]]
+filter = 'test(=tests::needs_checkout)'
+sandbox = false
+```
+
+> [!IMPORTANT]
+> Sandboxing adds overhead on cache misses, doesn't work out of the box for every test or project, and requires `bwrap` on Linux or `sandbox-exec` on macOS.
+
+> [!WARNING]
+> The sandbox has blind spots. See the [filesystem policy and limitations](docs/high-level-design.md#filesystem-isolation) for details.
+
+The workspace is read-only, so if your tests write files, they should write to `TMPDIR`. On Unix, [`std::env::temp_dir()`](https://doc.rust-lang.org/std/env/fn.temp_dir.html#platform-specific-behavior) and [`tempfile`](https://docs.rs/tempfile/latest/tempfile/env/fn.temp_dir.html) both pick it up by default.
+
+Sandboxed runs are cached separately, so they never reuse results from unsandboxed runs.
+
 ## Options
 
 | Environment variable | CLI argument | Default | Description |

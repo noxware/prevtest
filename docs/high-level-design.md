@@ -32,7 +32,9 @@ Implementation order is flexible.
 A nextest run wrapper stores and reuses results by test and binary identity.
 Initially, only successful test results would be cached.
 
-> More details: [Binary identity](design-notes.md#binary-identity).
+We use a hash of the entire test executable as its identity. This covers
+both the compiled code and data embedded in the binary, such as fixtures
+loaded with `include_str!`.
 
 > [!WARNING]
 > Known limitation:
@@ -48,33 +50,47 @@ subsets of tests can maintain separate caches.
 
 ### Filesystem isolation
 
-Initially, tests would run in a temporary working directory containing symlinks
-to the binary and required runtime files, with space for temporary files.
-This helps identify dependencies on files in the original working directory
-without requiring input declarations.
+With `sandbox = true`, prevtest restricts workspace access for the test and
+its children. The workspace is read-only. Each attempt gets a fresh writable
+`TMPDIR`.
 
-> [!NOTE]
-> Known limitation:
+The test runs in its package directory, so it can read declared files using
+relative paths or absolute paths built with `env!("CARGO_MANIFEST_DIR")`.
+
+Declaring a file lets the test traverse its parent directories. To list a
+directory, declare the whole directory. This keeps tests that loop over
+fixtures from silently skipping undeclared files.
+
+Tests can read their own executable. Prevtest blocks undeclared Cargo binaries
+at the paths nextest reports through `NEXTEST_BIN_EXE_<name>`, even outside
+the workspace.
+
+On Linux, `bwrap` mounts an empty filesystem over the workspace and binds the
+allowed paths back at their original locations. A directory takes one mount,
+so declaring a whole directory can be cheaper than listing many files.
+
+On macOS, `sandbox-exec` applies Seatbelt rules to the original paths.
+
+> [!WARNING]
+> The sandbox still allows some reads of undeclared inputs. These blind spots
+> can lead to false cache hits.
 >
-> This detects files read through relative paths or through a workspace path
-> found from the working directory at runtime, but not through absolute paths
-> compiled in with `env!("CARGO_MANIFEST_DIR")`.
->
-> Detecting those would require `bwrap` on Linux and `sandbox-exec` on macOS.
+> - On macOS, `getcwd()` needs permission to list the working directory's
+>   ancestors. Tests can use `read_dir()` on those directories and see the
+>   full listing even when prevtest isn't tracking it.
+> - Tests can read most files outside the workspace.
+> - Tests can read unrelated files in directories exposed for loading shared
+>   libraries (`LD_LIBRARY_PATH` on Linux and `NEXTEST_DYLD_FALLBACK_LIBRARY_PATH`
+>   on macOS).
 
-Since nextest starts a process per test, setting up and tearing down an environment
-with each test's own dependencies could be costly for short tests. Prevtest could
-retain the prepared directory and its setup state, reusing it when it still matches
-the required inputs and isolation settings. Writable test state would need to stay
-separate or be cleaned between uses so tests do not interfere with each other.
+The sandbox also has a few practical limitations.
 
-With declarations, nextest filters could assign inputs to individual tests or a
-whole binary. Giving every test in a binary the same inputs could allow a shared
-environment. To keep cache reuse correct, changes to any of those inputs would
-need to invalidate all cached test results for that binary.
-
-A failure under isolation may also be caused by flakiness, so users are still
-responsible for investigating its cause.
+- Tests can't write to `CARGO_TARGET_TMPDIR` if it's inside the workspace.
+- The sandbox can't tell you if you've declared more files than you need.
+- If a test passes even when a file is missing, the sandbox won't catch the
+  missing declaration.
+- Nextest reports the test's own output and exit status. A failure alone
+  doesn't tell you whether the sandbox caused it.
 
 ### Declared inputs
 
@@ -82,32 +98,33 @@ Users can declare fixtures and other inputs needed by their tests. These inputs
 are made available during restricted execution and included in cache validation.
 Changes invalidate the results of the tests that depend on them.
 
-Declarations would initially live in a single `prevtest.toml` at the workspace
+Declarations live in a single `prevtest.toml` at the workspace
 root, following nextest's [filtersets](https://nexte.st/docs/filtersets/reference/)
 and [profile overrides](https://nexte.st/docs/configuration/per-test-overrides/).
-Rules could select individual tests, modules, or entire binaries. For example:
+Rules can select individual tests, modules, or entire binaries. For example:
 
 ```toml
 [profile.default]
-filesystem = { isolation = "none" }
+sandbox = false
 
 [[profile.default.overrides]]
 filter = 'binary_id(=my-crate) and test(=tests::loads_defaults)'
 files = ["fixtures/defaults.json"]
 env = ["APP_MODE"]
-filesystem = { isolation = "sandbox" }
+sandbox = true
 
 [[profile.ci.overrides]]
 filter = 'all()'
-filesystem = { isolation = "sandbox" }
+sandbox = true
 ```
 
-The wrapper would use `NEXTEST_PROFILE` to select the profile, following nextest's
-inheritance and override precedence per setting. Here, CI enables isolation for
-all tests while retaining the declared files
-([inherited](https://nexte.st/docs/configuration/#profile-inheritance) from `default`).
-For each of `files` and `env`, the first matching rule that defines the setting
-supplies the complete list.
+The wrapper uses `NEXTEST_PROFILE` to select the profile, falling back directly
+to `default`. It resolves `sandbox`, `files` and `env` independently. The first
+matching override that defines a setting wins. If none does, the profile
+setting applies. Overrides replace the entire list for `files` or `env`.
+
+In this example CI enables the sandbox for all tests while
+retaining the files and environment variables declared in `default`.
 
 > [!NOTE]
 > Pending decision:
@@ -165,13 +182,17 @@ to shared code.
 An optional tracing tool could generate candidate input declarations for users
 to review.
 
-> More details: [Automatic dependency tracing](design-notes.md#automatic-dependency-tracing).
+Without runtime support like Go's standard library hooks, we need another
+way to observe which inputs a test uses. See [Dependency tracking](dependency-tracking.md)
+for the options and their limitations on Linux and macOS.
 
 ## Cache invalidation
 
 Cache validation uses the content hashes of the binary and declared files.
 The key also includes each declared environment variable's name and runtime
 value. An unset variable is distinct from an empty one.
+Sandboxed and direct runs have separate cache keys, so a direct cache hit
+cannot skip validation when the sandbox is first enabled.
 
 The wrapper runs once per test, so prevtest avoids rehashing the same binary each
 time. It reuses a file's hash while its metadata stays the same, including inode,

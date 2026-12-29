@@ -159,6 +159,10 @@ but its warning alone does not establish that an owned test binary is blocked.
 PID to a separately launched test preserves the test's user permissions. Linux
 availability depends on the installed DTrace port/kernel.
 
+**Observed behavior:** On macOS with SIP enabled, DTrace found no
+`syscall::*open*:entry` probes even with `sudo`. It recorded no syscalls from
+an unprivileged test or its child (separate tracer filtered by PID).
+
 **Sources:** [Apple runtime protections](https://developer.apple.com/library/archive/documentation/Security/Conceptual/System_Integrity_Protection_Guide/RuntimeProtections/RuntimeProtections.html),
 [Oracle Linux DTrace](https://docs.oracle.com/en/operating-systems/oracle-linux/dtrace-v2-guide/).
 
