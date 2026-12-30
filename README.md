@@ -40,6 +40,13 @@ Then run:
 cargo nextest run
 ```
 
+> [!TIP]
+> Caching fast tests, like those without heavy I/O or expensive computations, might not be worth it. You may end up adding significant overhead on cache misses with little to no improvement on hits.
+>
+> Consider caching a specific subset of slower tests instead. For example, replace `"all()"` with `"binary_id(=my-crate::integration)"` to cache only the `integration` test binary in `my-crate`.
+>
+> You can add as many `[[profile.default.scripts]]` blocks as you need. Nextest will run the remaining tests directly.
+
 > [!WARNING]
 > On macOS, incremental builds can embed random object file names in debug info, which changes the binary hash and causes cache misses.
 >
