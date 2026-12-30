@@ -50,8 +50,8 @@ loaded with `include_str!`.
 > prevent prevtest from reusing results still cached for that commit.
 >
 > In CI, setting `CARGO_INCREMENTAL=0` avoids this issue. GitHub Actions like
-> [dtolnay/rust-toolchain](https://github.com/dtolnay/rust-toolchain/blob/stable/action.yml#L118-L124)
-> and [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache/blob/v2.9.3/src/restore.ts#L28)
+> [dtolnay/rust-toolchain](https://github.com/dtolnay/rust-toolchain/blob/e3de266d830a87de7ef0d2a8fd0427848d6e58f1/action.yml#L129-L134)
+> and [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache/blob/d1527c8f67ef9af357290475d4af4b0fab8f12e0/src/restore.ts#L30)
 > already do this by default. For local development, giving up incremental
 > builds or debug information is less practical.
 >
