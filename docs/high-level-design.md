@@ -37,10 +37,26 @@ both the compiled code and data embedded in the binary, such as fixtures
 loaded with `include_str!`.
 
 > [!WARNING]
-> Known limitation:
+> Changing one test invalidates every test in the same binary.
+> [Finer-grained invalidation](#finer-grained-code-change-invalidation) could
+> preserve results for unaffected tests.
+
+> [!WARNING]
+> With Cargo's defaults, incremental builds on macOS embed random object file
+> names in the binary's debug information. Linux builds normally omit them.
 >
-> A binary contains many tests, so changes to crate code invalidate all cached
-> results for tests in that binary.
+> Editing a comment or adding an unused function can change the hash on macOS.
+> If you check out an older commit and rebuild it, a different hash can
+> prevent prevtest from reusing results still cached for that commit.
+>
+> In CI, setting `CARGO_INCREMENTAL=0` avoids this issue. GitHub Actions like
+> [dtolnay/rust-toolchain](https://github.com/dtolnay/rust-toolchain/blob/stable/action.yml#L118-L124)
+> and [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache/blob/v2.9.3/src/restore.ts#L28)
+> already do this by default. For local development, giving up incremental
+> builds or debug information is less practical.
+>
+> Finer-grained invalidation would make this issue irrelevant if we hashed only the
+> code and data each test depends on.
 
 We can start with SQLite as a safe, balanced storage choice and move to another
 mechanism if needed.
