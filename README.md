@@ -163,6 +163,8 @@ Sandboxed runs are cached separately, so they never reuse results from unsandbox
 | `PREVTEST_STATE_DIR` | `--state-dir` | `.prevtest/state` | Machine-local state. Do not restore in CI. |
 | `PREVTEST_REPORT_FILE` | `--report-file` | Unset | Append cache decisions to a JSONL file. |
 | `PREVTEST_TIMINGS_FILE` | `--timings-file` | Unset | Append wrapper timings to a [trace file](#development). Requires the `timings` feature. |
+| | `-h`, `--help` | | Print help. |
+| | `-V`, `--version` | | Print version. |
 
 CLI args take precedence over env vars. Relative paths start at the workspace root.
 
