@@ -56,6 +56,26 @@ cargo nextest run
 >
 > **For local development:** Disabling incremental builds can slow down recompilation. Alternatively, you can set `CARGO_PROFILE_TEST_STRIP=debuginfo`, but you'll lose file names and line numbers in backtraces. Neither option may be worth the trade-off for local development.
 
+## Using prevtest in CI
+
+To reuse test results across CI runs, save and restore `.prevtest/cache`.
+Leave out `.prevtest/state` because it contains machine-local data.
+
+For example, with GitHub Actions, add these steps after installing nextest and prevtest.
+
+```yaml
+- uses: actions/cache@v6.1.0
+  with:
+    path: .prevtest/cache
+    key: prevtest-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+    restore-keys: prevtest-${{ runner.os }}-${{ runner.arch }}-
+
+- run: cargo nextest run
+```
+
+GitHub Actions restores the latest matching cache, if any, and saves an updated copy when the job succeeds.
+prevtest decides which individual test results it can reuse.
+
 ## Showing cache status
 
 By default, cache hits and misses look the same in nextest's output.
