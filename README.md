@@ -40,6 +40,15 @@ Then run:
 cargo nextest run
 ```
 
+> [!WARNING]
+> On macOS, incremental builds can embed random object file names in debug info, which changes the binary hash and causes cache misses.
+>
+> This can happen even if you only edit a comment or add an unused function. Rebuilding an older commit can also produce a different hash, preventing reuse of its cached results.
+>
+> **For CI:** Set `CARGO_INCREMENTAL=0` before building your tests. This is generally good practice in CI anyway. GitHub Actions like `dtolnay/rust-toolchain` and `Swatinem/rust-cache` already do this by default.
+>
+> **For local development:** Disabling incremental builds can slow down recompilation. Alternatively, you can set `CARGO_PROFILE_TEST_STRIP=debuginfo`, but you'll lose file names and line numbers in backtraces. Neither option may be worth the trade-off for local development.
+
 ## Showing cache status
 
 By default, cache hits and misses look the same in nextest's output.
