@@ -1,14 +1,14 @@
 # prevtest
 
-prevtest (previous test) is a test caching solution for nextest.
+prevtest (previous test) is a test caching solution for nextest on Linux and macOS.
 
-## Status
+## How it works
 
-Work in progress.
+It caches individual test results based on the test binary and its declared dependencies, including files, directories, executables and environment variables.
 
-The main proposal is described in the [high-level design document](docs/high-level-design.md).
+An optional filesystem sandbox helps catch missing dependency declarations.
 
-prevtest caches test results by test binary and declared inputs.
+See the [high-level design document](docs/high-level-design.md) for the design, limitations and possible future improvements.
 
 ## Installation
 
